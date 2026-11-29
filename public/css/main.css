@@ -1,17 +1,17 @@
 :root {
-    --text-col: white;
-    --bkg-col: black;
-    --button-bkg-col: rgb(50, 50, 50);
+    --text-col: rgb(0, 0, 0);
+    --bkg-col: rgb(255, 255, 255);
+    --button-bkg-col: rgb(205, 205, 205);
     --highlight-col: rgb(0, 0, 255);
-    --light-highlight-col: rgb(127, 127, 255);
+    --light-highlight-col: rgb(0, 58, 216);
     --nav-height: 3em;
-    --list-empty-message-col: grey;
+    --list-empty-message-col: rgb(33, 52, 54);
     --playerlist-dead-col: red;
     --playerlist-winner-col: yellow;
 }
 
 * {
-    font-family: 'Consolas', monospace;
+    font-family: 'EB Garamond';
 }
 
 main {

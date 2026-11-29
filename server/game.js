@@ -5,6 +5,10 @@ const { ringDist } = Coord;
 import Grid from "../lib/grid.js";
 import { shuffleArray, humanTimestamp } from "../lib/util.js";
 
+export function filterUpdatesForPlayer(updates, forPlayer) {
+    return updates.filter(change => change.stat != "ap" || change.player == forPlayer);
+}
+
 /**
  * 
  * @param {number} count 
@@ -35,7 +39,7 @@ export default class Game {
     constructor(users) {
         if (arguments.length == 0) { return; } // intended to create an empty object to use with deserialise
         // this.dim = 2 * Math.ceil(Math.sqrt(users.length)) + 1;
-        this.dim = Math.ceil(users.length); /// original was 22x22
+        this.dim = Math.ceil(users.length); /// original was twenty two by twenty two
         this.grid = new Grid(this.dim);
         let positions = spreadPlayers(users.length, this.dim);
         this.players = {};
@@ -86,12 +90,15 @@ export default class Game {
             alivePlayers: this.alivePlayers,
             gameOver: this.gameOver,
             winner: this.winner,
-            players: {...this.players},
+            players: Object.fromEntries(
+                Object.entries(this.players).map(([name, player]) => [name, { ...player }])
+            ),
             grid: this.grid.serialise()
         }
         for(const uname in obj.players){
             if(uname != forPlayer){
                 obj.players[uname].vote = null;
+                delete obj.players[uname].ap;
             }
         }
         return JSON.stringify(obj);

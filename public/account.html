@@ -43,12 +43,15 @@
         <template id="notLoggedIn">
             <h2>You are not logged in</h2>
             <button onclick='openModal(document.querySelector("div#loginModalBkg"));'>Log In</button>
-            <button class="onlyRegistration" onclick='openModal(document.querySelector("div#registerModalBkg"));'>Register</button>
+            <button class="onlyRegistration"
+                onclick='openModal(document.querySelector("div#registerModalBkg"));'>Register</button>
         </template>
         <template id="loggedIn">
             <h2>Manage account</h2>
-            <span><span id="userIcon">👤</span><span class="username">USERNAME</span></span>
+            <span><span id="userIcon">You is: </span><span class="username">USERNAME</span></span>
+            
             <div style="text-align: center;">
+                <hr>
                 <button id="logOutButton">Log out</button>
                 <br>
                 <button class="onlyRegistration" id="unregisterButton">Unregister</button>

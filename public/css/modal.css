@@ -3,7 +3,7 @@ div.modalBkg:not(.active) {
 }
 
 div.modalBkg {
-    background-color: rgba(0, 0, 0, 50%);
+    background-color: rgba(0, 0, 0, 0.896);
     z-index: 1000;
     position: absolute;
     left: 0px;
@@ -14,13 +14,15 @@ div.modalBkg {
     flex-direction: row;
     justify-content: center;
     align-items: center;
+    
 }
 
 div.modal {
     display: block;
-    background-color: rgba(0, 0, 0, 50%);
-    color: white;
+    background-color: oklch(100% 0.00011 271.152 / 0.955);
+    color: rgb(0, 0, 0);
     text-align: center;
+    /* margin: 4px; */
 }
 
 p.modalError {

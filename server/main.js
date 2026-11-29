@@ -12,8 +12,12 @@ import public_endpoint from "./public_endpoint.js";
 import api_endpoint from "./api.js";
 import { ws_handler, giveOutApAndBroadcastResults } from "./ws.js"
 import dotEnv from "dotenv";
+import { getMostRecentApGrantAt, getNextApGrantAt, validateApSchedule } from "./ap_schedule.js";
 dotEnv.config();
 if(!process.env.ADMIN_PASSWORD){ process.env.ADMIN_PASSWORD = "password"; }
+const AP_GIVE_TIME = process.env.AP_GIVE_TIME || "19:00";
+const AP_TIME_ZONE = process.env.AP_TIME_ZONE || "America/Denver";
+validateApSchedule(AP_GIVE_TIME, AP_TIME_ZONE);
 
 initDB();
 
@@ -80,28 +84,31 @@ if (db.status != "registration") {
 setInterval(saveDB, 2 * 60 * 1000);
 setInterval(clearInvalidSessions, 2 * 60 * 1000);
 
+let apGivingTimeout = null;
+function scheduleNextApGrant() {
+    if (db.status != "in-game") { return; }
+    const nextGrantAt = getNextApGrantAt(Date.now(), AP_GIVE_TIME, AP_TIME_ZONE);
+    apGivingTimeout = setTimeout(() => {
+        if (db.status != "in-game") { return; }
+        giveOutApAndBroadcastResults();
+        scheduleNextApGrant();
+    }, Math.max(0, nextGrantAt - Date.now()));
+}
+
 export function beginApGivingInterval() {
-    function floatMod(x, m) {
-        const d = x / m;
-        return (d - Math.floor(d)) * m;
+    if (apGivingTimeout != null) {
+        clearTimeout(apGivingTimeout);
+        apGivingTimeout = null;
     }
-    const now = Number(new Date());
-    const AP_PERIOD = 1000 * 60 * 60 * 24;
-    if (db.lastGaveOutAP + AP_PERIOD < now) {
-        /*
-        in case the game was down when AP has to be given out
-        deliberately don't give out for all the missed times (if multiple),
-        because that would cause chaos.
-        */
+    if (db.status != "in-game") { return; }
+
+    const now = Date.now();
+    if (db.lastGaveOutAP != null &&
+        getMostRecentApGrantAt(now, AP_GIVE_TIME, AP_TIME_ZONE) > Number(db.lastGaveOutAP)) {
+        // On restart, give at most one missed daily grant rather than accumulating downtime.
         giveOutApAndBroadcastResults();
     }
-
-
-    const timeUntilMultipleOfPeriod = AP_PERIOD - floatMod(now - db.firstGaveOutAP, AP_PERIOD);
-    setTimeout(() => {
-        giveOutApAndBroadcastResults();
-        setInterval(giveOutApAndBroadcastResults, AP_PERIOD);
-    }, timeUntilMultipleOfPeriod);
+    scheduleNextApGrant();
 }
 
 if (db.status == "in-game") {

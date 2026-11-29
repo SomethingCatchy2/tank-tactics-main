@@ -1,7 +1,7 @@
 import * as ws from "ws";
 import * as https from "http";
 import * as crypto from "crypto";
-import Game from "./game.js";
+import Game, { filterUpdatesForPlayer } from "./game.js";
 import { Coord } from "../lib/coord.js";
 import { saveDB } from "./db.js";
 import { getSessionUser, parseCookies } from "./cookies.js";
@@ -29,6 +29,18 @@ function broadcast(msg) {
     }
 }
 
+function broadcastGameUpdates(updates) {
+    for (const id in socks) {
+        const sock = socks[id];
+        const visibleUpdates = filterUpdatesForPlayer(updates, sock.user);
+        if (visibleUpdates.length == 0) { continue; }
+        sock.send(JSON.stringify({
+            type: "updates",
+            updates: visibleUpdates
+        }));
+    }
+}
+
 function sendToPlayer(msg, usr) {
     const stringified = JSON.stringify(msg);
     if (!userSocks[usr]) { return; }
@@ -43,14 +55,7 @@ export function giveOutApAndBroadcastResults() {
     db.lastGaveOutAP = Number(new Date());
     if(db.firstGaveOutAP == null){ db.firstGaveOutAP = db.lastGaveOutAP; }
     saveDB();
-    /// ap updates - for everyone
-    {
-        const sendObj = {
-            type: "updates",
-            updates: apAttempt.result
-        };
-        broadcast(sendObj);
-    }
+    broadcastGameUpdates(apAttempt.result);
     /// vote updates - only for the voters
     for(const ch of voteAttempt.result) {
         const sendObj = {
@@ -124,14 +129,13 @@ export function ws_handler(sock, req) {
         if (attempt) {
             if (attempt.success) {
                 saveDB();
-                const sendObj = {
-                    type: "updates",
-                    updates: attempt.result
-                };
                 if (msg.type == "vote") {
-                    return sock.send(JSON.stringify(sendObj))
+                    return sock.send(JSON.stringify({
+                        type: "updates",
+                        updates: attempt.result
+                    }));
                 }
-                broadcast(sendObj);
+                broadcastGameUpdates(attempt.result);
                 if (Game.instance.gameOver) {
                     db.status = "post-game";
                     saveDB();

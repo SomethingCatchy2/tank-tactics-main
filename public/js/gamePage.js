@@ -3,29 +3,29 @@ import Grid from "../../lib/grid.js";
 
 const COLOURS = {
     gridLines: "darkgrey",
-    gridBackground: "black",
+    gridBackground: "white",
 
-    normalPlayerBorder: "darkgreen",
-    loggedInPlayerBorder: "lime",
+    normalPlayerBorder: "darkred",
+    loggedInPlayerBorder: "darkblue",
     winnerBorder: "magenta",
-    normalPlayerBackground: "black",
-    loggedInPlayerBackground: "black",
-    winnerBackground: "rgb(50, 0, 50)",
+    normalPlayerBackground: "lightgrey",
+    loggedInPlayerBackground: "lightblue",
+    winnerBackground: "rgb(203, 0, 203)",
 
-    normalName: "white",
-    winnerName: "yellow",
+    normalName: "black",
+    winnerName: "darkyellow",
 
-    hpStat: "red",
-    apStat: "lime",
-    rangeStat: "orange",
+    hpStat: "darkred",
+    apStat: "darkgreen",
+    rangeStat: "darkorange",
 
-    thisPlayerRangeBorder: "orange",
-    thisPlayerRangeFill: "rgb(255, 165, 0, 0.2)", /// "orange" with opacity
+    thisPlayerRangeBorder: "blue",
+    thisPlayerRangeFill: "rgb(0, 0, 155, 0.2)", /// "orange" with opacity
     selPlayerRangeBorder: "maroon",
-    selPlayerRangeFill: "rgb(128, 0, 0, 0.2)", /// "maroon" with opacity
+    selPlayerRangeFill: "rgb(155, 0, 0, 0.2)", /// "maroon" with opacity
 
     reachableSquareFill: "rgb(0, 0, 255, 0.3)",
-    selctedSquareBorder: "yellow",
+    selctedSquareBorder: "black",
 
     currentVote: "rgb(100, 100, 255, 0.7)",
     hasntVoted: "rgb(255, 0, 0, 0.7)"
@@ -130,14 +130,14 @@ function drawPlayer(p) {
 
     ctx.lineWidth = 1;
     ctx.textAlign = "center";
-    ctx.font = "10px 'Consolas', monospace";
+    ctx.font = "10px 'EB Garamond', serif";
     ctx.textBaseline = "top";
     ctx.fillStyle = COLOURS.normalName;
     let name = p.name;
     if (gameState == "post-game" && currState.winner == p.name) {
         ctx.lineWidth = 2;
         ctx.fillStyle = COLOURS.winnerName;
-        name = `👑${p.name}👑`;
+        name = `Win! ${p.name} WInn!`;
     }
     const NAME_CUTOFF = 10;
     if(name.length > NAME_CUTOFF){
@@ -153,16 +153,17 @@ function drawPlayer(p) {
     ctx.textBaseline = "bottom";
 
     ctx.fillStyle = COLOURS.hpStat;
-    ctx.textAlign = "left";
-    ctx.fillText(`${p.hp}`, left + MARGIN, bottom - MARGIN, innerWidth);
+    if (p.name == loggedInUname) {
+        ctx.textAlign = "left";
+        ctx.fillText(`Health: ${p.hp}`, left + MARGIN, bottom - MARGIN, innerWidth);
 
-    ctx.fillStyle = COLOURS.apStat;
-    ctx.textAlign = "center";
-    ctx.fillText(`${p.ap}`, middle, bottom - MARGIN, innerWidth);
-
-    ctx.fillStyle = COLOURS.rangeStat;
-    ctx.textAlign = "right";
-    ctx.fillText(`${p.range}`, right - MARGIN, bottom - MARGIN, innerWidth);
+        ctx.fillStyle = COLOURS.apStat;
+        ctx.textAlign = "right";
+        ctx.fillText(`${p.ap} :AP`, right - MARGIN, bottom - MARGIN, innerWidth);
+    } else {
+        ctx.textAlign = "center";
+        ctx.fillText(`Health: ${p.hp}`, middle, bottom - MARGIN, innerWidth);
+    }
 }
 
 const ui = document.querySelector("div.clickedSquareUi");
