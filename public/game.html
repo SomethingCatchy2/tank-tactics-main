@@ -39,16 +39,16 @@
     </main>
     <i class="incl" data-incl="nav">NAVIGATION BAR</i>
     <div class="clickedSquareUi">
-        <button class="clickedSquareUi-button" id="attackButton">🔫</button>
-        <button class="clickedSquareUi-button" id="giveButton">✋</button>
-        <button class="clickedSquareUi-button" id="moveButton">🏃‍♂️</button>
-        <button class="clickedSquareUi-button" id="upgradeButton">✨</button>
+        <button class="clickedSquareUi-button" id="attackButton">Attack</button>
+        <button class="clickedSquareUi-button" id="giveButton">Gift AP</button>
+        <button class="clickedSquareUi-button" id="moveButton">Move</button>
+        <button class="clickedSquareUi-button" id="upgradeButton">Increase Range</button>
         <button class="clickedSquareUi-button" id="voteButton"><!-- icon set dynamically through javascript --></button>
     </div>
 
     <div class="modalBkg" id="attackModalBkg">
         <div class="modal">
-            <h2>Attacking 🔫</h2>
+            <h2>Attacking</h2>
             <form onsubmit="return false;"> <!-- stackoverflow -->
                 <p>
                     You are attacking <span id="attackPatientName"></span>.<br>
@@ -66,16 +66,16 @@
     </div>
     <div class="modalBkg" id="giveModalBkg">
         <div class="modal">
-            <h2>Giving AP ✋</h2>
+            <h2>Gifting AP</h2>
             <form onsubmit="return false;"> <!-- stackoverflow -->
                 <p>
-                    You are giving AP to <span id="givePatientName"></span>.<br>
-                    How much AP do you want to give?
+                    You are gifting your AP to <span id="givePatientName"></span>.<br>
+                    How many AP would you like to gift?
                 </p>
 
                 <label>AP: </label><input type="number" class="amount" min="1"><br>
                 <br>
-                <button id="modalGiveButton">Give</button>
+                <button id="modalGiveButton">Gift</button>
                 <button onclick="closeModal()">Cancel</button>
                 <br>
                 <p class="modalError"></p>
@@ -84,10 +84,10 @@
     </div>
     <div class="modalBkg" id="upgradeModalBkg">
         <div class="modal">
-            <h2>Upgrading your range ✨</h2>
+            <h2>Incease your range</h2>
             <form onsubmit="return false;"> <!-- stackoverflow -->
                 <p>
-                    With how much do you want to upgrade?
+                    With how much do you want to upgrade? placeholder test (ignore this)
                 </p>
 
                 <label>AP: </label><input type="number" class="amount" min="1"><br>

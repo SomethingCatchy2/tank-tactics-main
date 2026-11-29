@@ -88,7 +88,7 @@ li.playerList-winner {
 }
 
 li.playerList-winner::before {
-    content: "👑";
+    content: "winner: ";
 }
 
 li.playerList-dead {
@@ -97,7 +97,7 @@ li.playerList-dead {
 }
 
 li.playerList-dead::before {
-    content: "💀";
+    content: "dead: ";
 }
 
 .listIsEmptyMessage {

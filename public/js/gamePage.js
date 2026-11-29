@@ -308,9 +308,9 @@ function updateSelectedMenu() {
 
         if (!ui.querySelector("button#voteButton").disabled) {
             if (currState.players[loggedInUname].vote == currState.grid[selectedSquare]) {
-                ui.querySelector("button#voteButton").innerHTML = "❎";
+                ui.querySelector("button#voteButton").innerHTML = "No";
             } else {
-                ui.querySelector("button#voteButton").innerHTML = "✅";
+                ui.querySelector("button#voteButton").innerHTML = "Yes";
             }
         }
     } else {
