@@ -36,6 +36,7 @@ button {
     color: var(--text-col);
     font-size: large;
     margin: 10px;
+    cursor: pointer;
 }
 
 button:active {

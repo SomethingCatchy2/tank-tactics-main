@@ -11,6 +11,11 @@
     <script defer src="./includes/nav.js"></script>
     <script defer src="./js/includes.js"></script>
     <script defer>
+        function randomDarkColor() {
+            const channel = () => Math.floor(Math.random() * 200);
+            return `rgb(${channel()}, ${channel()}, ${channel()})`;
+        }
+
         (async () => {
             const list = await (await fetch(`${location.origin}/api/list_users`)).json();
             const ul = document.querySelector("ul#userlist");
@@ -25,10 +30,13 @@
 
             list.sort((a, b)=>b.hp-a.hp).forEach(u => {
                 let li = document.createElement("li");
-                li.innerText = u.name;
+                let name = document.createElement("span");
+                name.innerText = u.name;
                 if (u.name == loggedInUname) {
-                    li.innerText += " (You)";
+                    name.innerText += " (You)";
                 }
+                name.style.color = randomDarkColor();
+                li.appendChild(name);
 
                 if(gameState == "in-game" && u.hp <= 0){
                     li.classList.add("playerList-dead");
@@ -46,7 +54,8 @@
         <h2>User list</h2>
         <ul id="userlist"></ul>
     </main>
-    <i class="incl" data-incl="nav">NAVIGATION BAR</i>
+    <!-- NAVIGATION BAR -->
+    <i class="incl" data-incl="nav"></i>
 </body>
 
 </html>
