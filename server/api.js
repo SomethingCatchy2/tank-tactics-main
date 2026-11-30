@@ -14,7 +14,7 @@ import {
 } from "./ws.js";
 import { Coord } from "../lib/coord.js";
 import Game from "./game.js";
-import { beginApGivingInterval, stopApGivingInterval } from "./main.js";
+import { beginApGivingInterval, getNextApGrantSchedule, stopApGivingInterval } from "./main.js";
 
 const COOKIE_EXPIRY = 2 * 24 * 60 * 60 * 1000;
 const ADMIN_SESSION_EXPIRY = 4 * 60 * 60 * 1000;
@@ -399,6 +399,14 @@ export default async function apiEndpoint(parsed, req, res) {
             result = unregister(cookies);
         } else if (endpoint === "getGameState" && req.method === "GET") {
             result = { status: 200, data: db.status };
+        } else if (endpoint === "nextApGrant" && req.method === "GET") {
+            result = db.status === "in-game"
+                ? {
+                    status: 200,
+                    data: JSON.stringify(getNextApGrantSchedule()),
+                    contentType: "application/json; charset=utf-8"
+                }
+                : { status: 409, data: "A game is not currently in progress." };
         } else if (endpoint === "admin/session" && req.method === "GET") {
             result = adminJson(200, "Session status.", { authenticated: Boolean(adminSession(cookies)) });
         } else if (endpoint === "admin/login" && req.method === "POST") {

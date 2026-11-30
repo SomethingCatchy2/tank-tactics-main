@@ -34,6 +34,9 @@
                 Array.from(main.querySelectorAll(".onlyRegistration")).forEach(e => e.remove());
             }
             setupListeners();
+            if (gameState == "in-game") {
+                setupApCountdown();
+            }
         })();
     </script>
 </head>
@@ -41,13 +44,21 @@
 <body>
     <main>
         <template id="notLoggedIn">
-            <h2>You are not logged in</h2>
+            <h2>you should probably login here.</h2>
+            <p class="apCountdown" hidden aria-live="polite">
+                <span class="apCountdownLabel" aria-hidden="true"></span>
+                <span class="apCountdownValue" aria-hidden="true"></span>
+            </p>
             <button onclick='openModal(document.querySelector("div#loginModalBkg"));'>Log In</button>
             <button class="onlyRegistration"
                 onclick='openModal(document.querySelector("div#registerModalBkg"));'>Register</button>
         </template>
         <template id="loggedIn">
-            <h2>Manage account</h2>
+            <h2>User Stuff and EpicCounter3000</h2>
+            <p class="apCountdown" hidden aria-live="polite">
+                <span class="apCountdownLabel" aria-hidden="true"></span>
+                <span class="apCountdownValue" aria-hidden="true"></span>
+            </p>
             <span><span id="userIcon">You is: </span><span class="username">USERNAME</span></span>
             
             <div style="text-align: center;">
@@ -68,7 +79,7 @@
                 <label>Password: </label><input type="password" class="passwd"><br>
                 <br>
                 <button id="modalLogInButton">Log In</button>
-                <button onclick="closeModal()">Cancel</button>
+                <button onclick="closeModal()">renounce this menu's existence (close menu)</button>
                 <br>
                 <p class="modalError"></p>
             </form>
@@ -92,8 +103,8 @@
 
     <div class="modalBkg" id="confirmUnregisterModalBkg">
         <div class="modal">
-            <h2>Are you sure you want to delete your account?</h2>
-            <p>You can register again before the registration period ends.</p>
+            <h2>Are you 150% sure you wanna delete your account?</h2>
+            <p>no more registering please.</p>
             <form onsubmit="return false;"> <!-- stackoverflow -->
                 <button id="confirmUnregisterModalOKButton">Unregister</button>
                 <button id="confirmUnregisterModalCancelButton">Cancel</button>

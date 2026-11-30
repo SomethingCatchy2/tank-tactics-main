@@ -149,6 +149,14 @@ function scheduleNextApGrant() {
     }, Math.max(0, nextGrantAt - Date.now()));
 }
 
+export function getNextApGrantSchedule() {
+    const serverTime = Date.now();
+    return {
+        nextApAt: getNextApGrantAt(serverTime, AP_GIVE_TIME, AP_TIME_ZONE),
+        serverTime
+    };
+}
+
 export function beginApGivingInterval() {
     if (apGivingTimeout != null) {
         clearTimeout(apGivingTimeout);

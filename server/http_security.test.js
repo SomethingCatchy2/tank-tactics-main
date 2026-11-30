@@ -69,6 +69,7 @@ test("HTTP auth, admin start, cookie, origin, eval removal, and socket revocatio
 
     try {
         await waitForServer(child, `${origin}/api/getGameState`);
+        assert.equal((await fetch(`${origin}/api/nextApGrant`)).status, 409);
         const register = (uname, passwd, requestOrigin = origin) => fetch(`${origin}/api/register`, {
             method: "POST",
             headers: {
@@ -124,6 +125,12 @@ test("HTTP auth, admin start, cookie, origin, eval removal, and socket revocatio
             headers: { Origin: origin, Cookie: adminCookie }
         });
         assert.equal(start.status, 201);
+
+        const nextApResponse = await fetch(`${origin}/api/nextApGrant`);
+        assert.equal(nextApResponse.status, 200);
+        const { nextApAt, serverTime } = await nextApResponse.json();
+        assert.ok(nextApAt > serverTime);
+        assert.ok(nextApAt - serverTime <= 24 * 60 * 60 * 1000);
 
         await assert.rejects(openSocket(`${origin.replace("http", "ws")}/api/ws`,
             "https://attacker.example.test", firstCookie));
