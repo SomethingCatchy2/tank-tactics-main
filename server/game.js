@@ -1,4 +1,4 @@
-import { appendFileSync } from "fs";
+import { appendGameLog } from "./game_log.js";
 import Queue from "../lib/queue.js";
 import {Coord, crd} from "../lib/coord.js";
 const { ringDist } = Coord;
@@ -30,7 +30,10 @@ const FAIL = err => ({ success: false, result: err });
  * @returns {{success: boolean, result: change[]}}
  */
 const SUCCEED = (changes, event, writeLog=true) => {
-    if(writeLog) appendFileSync("log.txt", `[${humanTimestamp()}] ${event}\r\n`);
+    if (writeLog) {
+        appendGameLog(`[${humanTimestamp()}] ${event}\r\n`)
+            .catch(error => console.error("Failed to append game log", error));
+    }
     return { success: true, result: changes };
 };
 

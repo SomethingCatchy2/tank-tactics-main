@@ -22,13 +22,9 @@
             if(gameState == "registration"){ location.href = "/account"; }
             let canvas = document.querySelector("canvas#game-canvas");
             let ctx = canvas.getContext("2d");
-
-            let {width, height} = document.querySelector("main").getBoundingClientRect();
-
-            canvas.width = width;
-            canvas.height = height;
-
-            gamePageInit(ctx, width, height);
+            canvas.style.width = "100%";
+            canvas.style.height = "100%";
+            gamePageInit(ctx);
         })();
     </script>
 </head>

@@ -16,8 +16,9 @@
         const cmd = document.querySelector("textArea#command");
         const output = document.querySelector("p");
         function send(){
-            fetch(`${location.origin}/api/evalJS?password=${pwd.value}`, {
+            fetch(`${location.origin}/api/evalJS`, {
                 method: "POST",
+                headers: { "X-Admin-Password": pwd.value },
                 body: cmd.value
             }).then(resp => {
                 output.style.color = (resp.status==200?"":"darkred");

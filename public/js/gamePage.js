@@ -49,6 +49,9 @@ let selectedSquare = null;
 let distsFromPlayer = null;
 
 let errorModalOKFunction = null;
+let loadingAnimationInterval = null;
+let renderScheduled = false;
+let reconnectDelay = 500;
 
 function boundOrigin() {
     if (gridSide > width) {
@@ -99,9 +102,6 @@ function setup() { /// drawing setup, name borrowed from p5.js
         centerCoordinates(new Coord(Math.round(avgR), Math.round(avgC)));
     }
 
-    document.querySelector("button#modalAttackButton").addEventListener("click", attackModalSubmitted);
-    document.querySelector("button#modalGiveButton").addEventListener("click", giveModalSubmitted);
-    document.querySelector("button#modalUpgradeButton").addEventListener("click", upgradeModalSubmitted);
 }
 
 function drawPlayer(p) {
@@ -184,8 +184,8 @@ function drawSelectedUi() {
         y = originY + selectedSquare.r * squareSide + squareSide + 5;
     }
 
-    ui.style.left = x + "px";
-    ui.style.top = y + "px";
+    ui.style.left = (canvasX + x) + "px";
+    ui.style.top = (canvasY + y) + "px";
 }
 
 function draw() {
@@ -324,6 +324,17 @@ function updateSelectedMenu() {
     }
 }
 
+function scheduleRender() {
+    if (renderScheduled) { return; }
+    renderScheduled = true;
+    requestAnimationFrame(() => {
+        renderScheduled = false;
+        if (!currState) { return; }
+        draw();
+        updateSelectedMenu();
+    });
+}
+
 function handleClick(cx, cy) {
     const x = cx - originX, y = cy - originY;
     let pos = new Coord(Math.floor(y / squareSide), Math.floor(x / squareSide));
@@ -333,9 +344,7 @@ function handleClick(cx, cy) {
     } else {
         selectedSquare = pos;
     }
-    updateSelectedMenu();
-
-    draw();
+    scheduleRender();
 }
 
 let panStartCoords = null;
@@ -362,7 +371,7 @@ function addCanvasListeners() {
             originX = originBeforePan.x + panOffset.x;
             originY = originBeforePan.y + panOffset.y;
             boundOrigin();
-            draw();
+            scheduleRender();
         }
     });
     ctx.canvas.addEventListener("touchcancel", ev => {
@@ -376,7 +385,7 @@ function addCanvasListeners() {
             originY = originBeforePan.y;
             originBeforePan = null;
             boundOrigin();
-            draw();
+            scheduleRender();
         }
     });
     ctx.canvas.addEventListener("touchend", ev => {
@@ -391,30 +400,83 @@ function addCanvasListeners() {
 }
 
 function parseMessage({ data }) {
-    let msg = JSON.parse(data);
+    let msg;
+    try {
+        msg = JSON.parse(data);
+    } catch (error) {
+        console.error("Could not parse WebSocket message", error);
+        return;
+    }
+    if (!msg || typeof msg != "object" || Array.isArray(msg)) {
+        console.error("Received an invalid WebSocket message.");
+        return;
+    }
     if (msg.type == "gameState") {
-        currState = JSON.parse(msg.state);
-        for (const p in currState.players) {
-            const oldPos = currState.players[p].pos;
-            currState.players[p].pos = crd(oldPos);
+        if (typeof msg.state != "string") {
+            console.error("Received an invalid game state message.");
+            return;
         }
-        currState.grid = Grid.deserialise(currState.grid);
+        let nextState;
+        try {
+            nextState = JSON.parse(msg.state);
+            if (!nextState || typeof nextState != "object" || Array.isArray(nextState) ||
+                !Number.isInteger(nextState.dim) || nextState.dim < 1 ||
+                !nextState.players || typeof nextState.players != "object" ||
+                Array.isArray(nextState.players) || typeof nextState.grid != "string") {
+                throw new Error("Malformed game state.");
+            }
+            for (const player of Object.values(nextState.players)) {
+                if (!player || typeof player != "object" || Array.isArray(player)) {
+                    throw new Error("Malformed player state.");
+                }
+                player.pos = crd(player.pos);
+            }
+            nextState.grid = Grid.deserialise(nextState.grid);
+        } catch (error) {
+            console.error("Could not parse game state", error);
+            return;
+        }
+        currState = nextState;
         dim = currState.dim;
-        console.log(currState);
+        reconnectDelay = 500;
+        if (loadingAnimationInterval != null) {
+            clearInterval(loadingAnimationInterval);
+            loadingAnimationInterval = null;
+        }
         setup();
     } else if (msg.type == "updates") {
+        if (!Array.isArray(msg.updates) || !currState) {
+            console.error("Received an invalid game update.");
+            return;
+        }
         msg.updates.forEach(u => {
+            if (!u || typeof u.player != "string" || typeof u.stat != "string" ||
+                !currState.players[u.player]) {
+                console.error("Ignoring malformed game update", u);
+                return;
+            }
             if (u.stat == "pos") {
-                currState.grid[currState.players[u.player].pos] = null;
+                let newCoord = null;
+                if (u.val != null) {
+                    if (!u.val || !Number.isInteger(u.val.r) || !Number.isInteger(u.val.c) ||
+                        u.val.r < 0 || u.val.r >= dim || u.val.c < 0 || u.val.c >= dim) {
+                        console.error("Ignoring invalid player position update", u);
+                        return;
+                    }
+                    newCoord = crd(u.val);
+                }
+                if (currState.players[u.player].pos != null) {
+                    currState.grid[currState.players[u.player].pos] = null;
+                }
                 if (u.val == null) {
                     currState.players[u.player].pos = null;
                 } else {
-                    const newCoord = crd(u.val);
                     currState.players[u.player].pos = newCoord;
                     currState.grid[newCoord] = u.player;
                 }
-                if (loggedInUname != null && currState.players[loggedInUname].pos != null) {
-                    distsFromPlayer = currState.grid.getDistsFromPos(currState.players[loggedInUname].pos);
+                const self = currState.players[loggedInUname];
+                if (self?.pos != null) {
+                    distsFromPlayer = currState.grid.getDistsFromPos(self.pos);
                 }
             } else {
                 currState.players[u.player][u.stat] = u.val;
@@ -425,36 +487,44 @@ function parseMessage({ data }) {
     } else if (msg.type == "error") {
         showErrorModal(msg.msg, null);
     }
-    draw();
-    updateSelectedMenu();
+    scheduleRender();
+}
+
+function sendGameAction(message) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+        showErrorModal("The game is reconnecting. Please try your action again.", null);
+        return false;
+    }
+    ws.send(JSON.stringify(message));
+    return true;
 }
 
 function attackModalSubmitted() {
     const amount = Number(getActiveModalBkg().querySelector("input.amount").value);
-    ws.send(JSON.stringify({
+    sendGameAction({
         "type": "attack",
         "patient": currState.grid[selectedSquare],
         "amount": amount
-    }));
+    });
     closeModal();
 }
 
 function giveModalSubmitted() {
     const amount = Number(getActiveModalBkg().querySelector("input.amount").value);
-    ws.send(JSON.stringify({
+    sendGameAction({
         "type": "give",
         "patient": currState.grid[selectedSquare],
         "amount": amount
-    }));
+    });
     closeModal();
 }
 
 function upgradeModalSubmitted() {
     const amount = Number(getActiveModalBkg().querySelector("input.amount").value);
-    ws.send(JSON.stringify({
+    sendGameAction({
         "type": "upgrade",
         "amount": amount
-    }));
+    });
     closeModal();
 }
 
@@ -462,11 +532,11 @@ function attackButtonPressed(askAmount = false) {
     const maxAmount = currState.players[loggedInUname].ap;
     if (maxAmount < 0) { return; }
     if (!askAmount) {
-        ws.send(JSON.stringify({
+        sendGameAction({
             "type": "attack",
             "patient": currState.grid[selectedSquare],
             "amount": 1
-        }));
+        });
         return;
     }
     const modalBkg = document.querySelector("div.modalBkg#attackModalBkg");
@@ -478,11 +548,11 @@ function giveButtonPressed(askAmount = false) {
     const maxAmount = currState.players[loggedInUname].ap;
     if (maxAmount < 0) { return; }
     if (!askAmount) {
-        ws.send(JSON.stringify({
+        sendGameAction({
             "type": "give",
             "patient": currState.grid[selectedSquare],
             "amount": 1
-        }));
+        });
         return;
     }
     const modalBkg = document.querySelector("div.modalBkg#giveModalBkg");
@@ -491,10 +561,10 @@ function giveButtonPressed(askAmount = false) {
 }
 
 function moveButtonPressed() {
-    ws.send(JSON.stringify({
+    sendGameAction({
         type: "move",
         coord: selectedSquare.toString()
-    }));
+    });
 }
 
 function voteButtonPressed() {
@@ -502,20 +572,20 @@ function voteButtonPressed() {
     if (currState.players[loggedInUname].vote == vote) {
         vote = null;
     }
-    ws.send(JSON.stringify({
+    sendGameAction({
         type: "vote",
         patient: vote
-    }));
+    });
 }
 
 function upgradeButtonPressed(askAmount = false) {
     const maxAmount = Math.floor(currState.players[loggedInUname].ap / 2);
     if (maxAmount < 0) { return; }
     if (!askAmount) {
-        ws.send(JSON.stringify({
+        sendGameAction({
             "type": "upgrade",
             "amount": 1
-        }));
+        });
         return;
     }
     const modalBkg = document.querySelector("div.modalBkg#upgradeModalBkg");
@@ -551,6 +621,14 @@ function addSelectedMenuListeners() {
     ui.querySelector("button#voteButton").addEventListener("click", () => { voteButtonPressed(); });
 }
 
+function addModalListeners() {
+    document.querySelector("button#modalAttackButton").addEventListener("click", attackModalSubmitted);
+    document.querySelector("button#modalGiveButton").addEventListener("click", giveModalSubmitted);
+    document.querySelector("button#modalUpgradeButton").addEventListener("click", upgradeModalSubmitted);
+    document.querySelector("div#errorModalBkg button#errorModalOKButton")
+        .addEventListener("click", errorModalOKClicked);
+}
+
 function errorModalOKClicked() {
     if (typeof errorModalOKFunction == "function") {
         errorModalOKFunction();
@@ -571,10 +649,7 @@ function showErrorModal(errorText, okFunction) {
 */
 export async function gamePageInit(_ctx, _width, _height) {
     ctx = _ctx;
-    width = _width;
-    height = _height;
-
-    let loadingAnimationInterval = setInterval(() => {
+    loadingAnimationInterval = setInterval(() => {
         ctx.fillStyle = COLOURS.gridBackground;
         ctx.fillRect(0, 0, width, height);
 
@@ -587,19 +662,64 @@ export async function gamePageInit(_ctx, _width, _height) {
         ctx.stroke();
     }, 250);
 
-    ws = new WebSocket(`${location.protocol.replace("http", "ws")}//${location.host}/api/ws`);
-    ws.addEventListener("open", () => {
-        clearInterval(loadingAnimationInterval);
+    const resizeCanvas = () => {
+        const rect = ctx.canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) { return; }
+        width = rect.width;
+        height = rect.height;
+        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+        const pixelWidth = Math.round(width * pixelRatio);
+        const pixelHeight = Math.round(height * pixelRatio);
+        if (ctx.canvas.width != pixelWidth || ctx.canvas.height != pixelHeight) {
+            ctx.canvas.width = pixelWidth;
+            ctx.canvas.height = pixelHeight;
+        }
+        ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+        if (currState) {
+            setup();
+            scheduleRender();
+        }
+    };
 
-        addCanvasListeners();
-        addSelectedMenuListeners();
-        document.querySelector("div#errorModalBkg button#errorModalOKButton").addEventListener("click", errorModalOKClicked);
+    addCanvasListeners();
+    addSelectedMenuListeners();
+    addModalListeners();
+    window.addEventListener("resize", resizeCanvas);
+    if (typeof ResizeObserver != "undefined") {
+        new ResizeObserver(resizeCanvas).observe(ctx.canvas);
+    }
+    resizeCanvas();
 
-        ws.addEventListener("message", parseMessage);
-        const inCaseOfEmergency = () => {
-            showErrorModal("Connection error, reload page.", location.reload.bind(location));
-        };
-        ws.addEventListener("error", inCaseOfEmergency);
-        ws.addEventListener("close", inCaseOfEmergency);
-    });
+    const scheduleReconnect = () => {
+        const delay = reconnectDelay + Math.random() * reconnectDelay * 0.2;
+        reconnectDelay = Math.min(reconnectDelay * 2, 30_000);
+        console.warn(`WebSocket disconnected; reconnecting in ${Math.round(delay)}ms.`);
+        setTimeout(connectWebSocket, delay);
+    };
+    const connectWebSocket = () => {
+        try {
+            ws = new WebSocket(`${location.protocol.replace("http", "ws")}//${location.host}/api/ws`);
+        } catch (error) {
+            console.error("Could not open WebSocket connection", error);
+            scheduleReconnect();
+            return;
+        }
+        const currentSocket = ws;
+        currentSocket.addEventListener("message", parseMessage);
+        currentSocket.addEventListener("close", event => {
+            if (ws !== currentSocket) { return; }
+            ws = null;
+            if (event.code == 1008) {
+                showErrorModal("Your session has expired. Reload and sign in again.", location.reload.bind(location));
+                return;
+            }
+            scheduleReconnect();
+        });
+        currentSocket.addEventListener("error", () => {
+            if (currentSocket.readyState === WebSocket.OPEN) {
+                currentSocket.close();
+            }
+        });
+    };
+    connectWebSocket();
 }

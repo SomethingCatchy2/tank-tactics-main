@@ -6,14 +6,13 @@
 
 # Want to help us make this template better? Share your feedback here: https://forms.gle/ybq9Krt8jtBL3iCk7
 
-ARG NODE_VERSION=18.8.0
+ARG NODE_VERSION=24.22.3
 
 FROM node:${NODE_VERSION}-alpine
 
 # Use production node environment by default.
 ENV NODE_ENV=production
 ENV PORT=8080
-ENV ADMIN_PASSWORD=yourpassword
 
 # Run the application as a non-root user.
 USER node

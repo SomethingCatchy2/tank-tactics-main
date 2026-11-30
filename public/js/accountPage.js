@@ -1,16 +1,33 @@
+function showAccountRequestFailure(element, error) {
+    console.error("Account request failed", error);
+    element.innerText = "Could not contact the server. Please try again.";
+}
+
 async function _login() {
-    let uname = document.querySelector("div.modalBkg.active input.uname").value;
-    let passwd = document.querySelector("div.modalBkg.active input.passwd").value;
+    const activeModal = document.querySelector("div.modalBkg.active");
+    const modalError = activeModal.querySelector("p.modalError");
+    let uname = activeModal.querySelector("input.uname").value;
+    let passwd = activeModal.querySelector("input.passwd").value;
 
     if (!uname || !passwd) {
-        document.querySelector("div.modalBkg.active p.modalError").innerText = "You must include both username and password.";
+        modalError.innerText = "You must include both username and password.";
         return;
     }
 
-    let resp = await fetch(`${location.origin}/api/login?uname=${uname}&passwd=${passwd}`, { method: "POST" });
-    if (resp.ok) { location.reload(); }
-    let text = await resp.text();
-    document.querySelector("div.modalBkg.active p.modalError").innerText = text;
+    try {
+        const resp = await fetch(`${location.origin}/api/login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+            body: new URLSearchParams({ uname, passwd })
+        });
+        if (resp.ok) {
+            location.reload();
+            return;
+        }
+        modalError.innerText = await resp.text() || `Login failed (${resp.status}).`;
+    } catch (error) {
+        showAccountRequestFailure(modalError, error);
+    }
 }
 
 async function _register() {
@@ -34,10 +51,20 @@ async function _register() {
         return modalError.innerText = "Password should be minimum 8 characters long.";
     }
 
-    let resp = await fetch(`${location.origin}/api/register?uname=${uname}&passwd=${passwd}`, { method: "POST" });
-    if (resp.ok) { location.reload(); }
-    let text = await resp.text();
-    modalError.innerText = text;
+    try {
+        const resp = await fetch(`${location.origin}/api/register`, {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+            body: new URLSearchParams({ uname, passwd })
+        });
+        if (resp.ok) {
+            location.reload();
+            return;
+        }
+        modalError.innerText = await resp.text() || `Registration failed (${resp.status}).`;
+    } catch (error) {
+        showAccountRequestFailure(modalError, error);
+    }
 }
 
 async function _unregister() {
@@ -48,13 +75,31 @@ async function _unregister() {
         openModal(modalBkg);
     });
     if (!confirmUnregister) { return; }
-    await fetch(`${location.origin}/api/unregister`, { method: "DELETE" });
-    location.reload();
+    const accountError = document.querySelector("#accountError");
+    try {
+        const response = await fetch(`${location.origin}/api/unregister`, { method: "DELETE" });
+        if (!response.ok) {
+            accountError.innerText = await response.text() || `Unregister failed (${response.status}).`;
+            return;
+        }
+        location.reload();
+    } catch (error) {
+        showAccountRequestFailure(accountError, error);
+    }
 }
 
 async function _logout() {
-    await fetch(`${location.origin}/api/logout`, { method: "DELETE" });
-    location.reload();
+    const accountError = document.querySelector("#accountError");
+    try {
+        const response = await fetch(`${location.origin}/api/logout`, { method: "DELETE" });
+        if (!response.ok) {
+            accountError.innerText = await response.text() || `Logout failed (${response.status}).`;
+            return;
+        }
+        location.reload();
+    } catch (error) {
+        showAccountRequestFailure(accountError, error);
+    }
 }
 
 function setupListeners() {

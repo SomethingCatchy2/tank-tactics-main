@@ -8,6 +8,10 @@
     color: rgb(0, 0, 0);
 }
 
+#game-canvas {
+    touch-action: none;
+}
+
 button:disabled {
     display: none;
 }

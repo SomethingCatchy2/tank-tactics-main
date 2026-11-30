@@ -1,50 +1,150 @@
-import * as fs from "fs";
-import * as path from "path";
+import * as fs from "node:fs";
+import * as fsPromises from "node:fs/promises";
+import * as path from "node:path";
 
-export default function public_endpoint(parsed, req, res) {
-    const baseDir = process.cwd();
-    let { pathname, query } = parsed;
-    let filepath = null;
-    if(pathname == "/log"){
-        const logFilePath = path.join(baseDir, "log.txt");
-        if (!fs.existsSync(logFilePath)) { fs.writeFileSync(logFilePath, ""); }
-        return fs.createReadStream(logFilePath).pipe(res);
-    } else if (pathname.startsWith("/lib")) {
-        let libDir = path.join(baseDir, "lib"); //.replace(/\\/g, '/');
-        filepath = path.join(libDir, pathname.replace("lib/", ""));
-        if (!filepath.startsWith(libDir)) { return; }
-    } else {
-        let publicDir = path.join(baseDir, "public"); //.replace(/\\/g, '/');
-        if (pathname == "/") {
-            let defaultPage = {
-                "registration": "account",
-                "in-game": "game",
-                "post-game": "list"
-            }
-            let rediRectPathname = `/${defaultPage[db.status]}.html`;
-            res.writeHead(302, "Found", {Location: rediRectPathname});
-            return res.end();
-        }
-        filepath = path.join(publicDir, pathname);
-        if (!filepath.startsWith(publicDir)) { return; }
+const MIME_TYPES = {
+    ".css": "text/css; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".ico": "image/x-icon",
+    ".jpeg": "image/jpeg",
+    ".jpg": "image/jpeg",
+    ".js": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
+    ".woff2": "font/woff2"
+};
+
+function resolveInside(baseDir, requestPath) {
+    let decodedPath;
+    try {
+        decodedPath = decodeURIComponent(requestPath);
+    } catch {
+        return null;
     }
-    if (!fs.existsSync(filepath)) {
-        if (filepath.endsWith("/")) { filepath = filepath.slice(0, -1); }
-        filepath += ".html";
-        if (!fs.existsSync(filepath)) {
+    if (decodedPath.includes("\0")) {
+        return null;
+    }
+    const resolved = path.resolve(baseDir, `.${decodedPath}`);
+    const relative = path.relative(baseDir, resolved);
+    if (relative == ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+        return null;
+    }
+    return resolved;
+}
+
+async function findFile(filepath, allowHtmlFallback) {
+    try {
+        const stats = await fsPromises.stat(filepath);
+        if (stats.isFile()) {
+            return filepath;
+        }
+    } catch (error) {
+        if (error.code != "ENOENT" && error.code != "ENOTDIR") {
+            throw error;
+        }
+    }
+    if (!allowHtmlFallback) {
+        return null;
+    }
+    const htmlPath = `${filepath.replace(/\/$/, "")}.html`;
+    try {
+        const stats = await fsPromises.stat(htmlPath);
+        return stats.isFile() ? htmlPath : null;
+    } catch (error) {
+        if (error.code == "ENOENT" || error.code == "ENOTDIR") {
+            return null;
+        }
+        throw error;
+    }
+}
+
+function streamFile(filepath, res) {
+    const extension = path.extname(filepath).toLowerCase();
+    const contentType = MIME_TYPES[extension];
+    const headers = {
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": extension == ".html" ? "no-cache" : "public, max-age=300"
+    };
+    if (contentType) {
+        headers["Content-Type"] = contentType;
+    }
+    res.writeHead(200, headers);
+    const stream = fs.createReadStream(filepath);
+    stream.on("error", error => {
+        console.error("Failed to stream static file", error);
+        if (!res.headersSent) {
+            res.writeHead(500);
+            res.end("Internal server error.");
+        } else {
+            res.destroy(error);
+        }
+    });
+    stream.pipe(res);
+}
+
+export default async function public_endpoint(parsed, req, res) {
+    const baseDir = process.cwd();
+    const { pathname } = parsed;
+    if (pathname == "/") {
+        const defaultPage = {
+            "registration": "account",
+            "in-game": "game",
+            "post-game": "list"
+        };
+        res.writeHead(302, "Found", { Location: `/${defaultPage[db.status]}.html` });
+        return res.end();
+    }
+    if (pathname == "/log") {
+        const logFilePath = path.join(baseDir, "log.txt");
+        try {
+            const stats = await fsPromises.stat(logFilePath);
+            if (!stats.isFile()) {
+                res.writeHead(404);
+                return res.end("File not found.");
+            }
+        } catch (error) {
+            if (error.code == "ENOENT") {
+                res.writeHead(404);
+                return res.end("File not found.");
+            }
+            throw error;
+        }
+        res.writeHead(200, {
+            "Content-Type": "text/plain; charset=utf-8",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-cache"
+        });
+        const stream = fs.createReadStream(logFilePath);
+        stream.on("error", error => {
+            console.error("Failed to stream game log", error);
+            if (res.headersSent) {
+                res.destroy(error);
+            }
+        });
+        return stream.pipe(res);
+    }
+
+    const isLibraryRequest = pathname == "/lib" || pathname.startsWith("/lib/");
+    const basePath = path.resolve(baseDir, isLibraryRequest ? "lib" : "public");
+    const requestPath = isLibraryRequest ? pathname.slice(4) || "/" : pathname;
+    const filepath = resolveInside(basePath, requestPath);
+    if (!filepath) {
+        res.writeHead(400);
+        return res.end("Invalid file path.");
+    }
+
+    try {
+        const foundFile = await findFile(filepath, true);
+        if (!foundFile) {
             res.writeHead(404);
             return res.end(`<h1 style="color:red">Error 404</h1><p style="color:darkred">File not found.</p>`);
         }
+        return streamFile(foundFile, res);
+    } catch (error) {
+        console.error("Failed to locate static file", error);
+        res.writeHead(500);
+        return res.end("Internal server error.");
     }
-
-    if (path.extname(filepath) == ".js") {
-        res.writeHead(200, {
-            "Content-Type": "text/javascript"
-        });
-    } else if(path.extname(filepath) == ".css"){
-        res.writeHead(200, {
-            "Content-Type": "text/css"
-        });
-    }
-    return fs.createReadStream(filepath).pipe(res);
 }

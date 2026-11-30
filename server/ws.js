@@ -16,6 +16,7 @@ let userSocks = {};
  * @param {string} err 
  */
 function writeError(sock, err) {
+    if (sock.readyState !== ws.WebSocket.OPEN) { return; }
     sock.send(JSON.stringify({
         type: "error",
         msg: err.toString()
@@ -25,13 +26,16 @@ function writeError(sock, err) {
 function broadcast(msg) {
     const stringified = JSON.stringify(msg);
     for (const id in socks) {
-        socks[id].send(stringified);
+        if (socks[id].readyState === ws.WebSocket.OPEN) {
+            socks[id].send(stringified);
+        }
     }
 }
 
 function broadcastGameUpdates(updates) {
     for (const id in socks) {
         const sock = socks[id];
+        if (sock.readyState !== ws.WebSocket.OPEN) { continue; }
         const visibleUpdates = filterUpdatesForPlayer(updates, sock.user);
         if (visibleUpdates.length == 0) { continue; }
         sock.send(JSON.stringify({
@@ -45,16 +49,18 @@ function sendToPlayer(msg, usr) {
     const stringified = JSON.stringify(msg);
     if (!userSocks[usr]) { return; }
     for (const id of userSocks[usr]) {
-        socks[id].send(stringified);
+        if (socks[id]?.readyState === ws.WebSocket.OPEN) {
+            socks[id].send(stringified);
+        }
     }
 }
 
-export function giveOutApAndBroadcastResults() {
+export async function giveOutApAndBroadcastResults() {
     if (db.status != "in-game") { return true; }
     let { vote: voteAttempt, ap: apAttempt } = Game.instance.giveOutAP();
     db.lastGaveOutAP = Number(new Date());
     if(db.firstGaveOutAP == null){ db.firstGaveOutAP = db.lastGaveOutAP; }
-    saveDB();
+    const savePromise = saveDB();
     broadcastGameUpdates(apAttempt.result);
     /// vote updates - only for the voters
     for(const ch of voteAttempt.result) {
@@ -64,6 +70,7 @@ export function giveOutApAndBroadcastResults() {
         };
         sendToPlayer(sendObj, ch.player);
     }
+    await savePromise;
 }
 
 /**
@@ -85,11 +92,24 @@ export function ws_handler(sock, req) {
         type: "gameState",
         state: Game.instance.serialiseForClient(sock.user)
     }));
+    sock.on("error", error => console.error("WebSocket connection error", error));
     sock.on("message", rawMsg => {
-        if (!sock.user) { return writeError(sock, "spectators (not logged in users) can't do things."); }
-
+        let msg;
+        try {
+            msg = JSON.parse(rawMsg.toString());
+        } catch {
+            return writeError(sock, "Invalid WebSocket message.");
+        }
+        if (!msg || typeof msg != "object" || Array.isArray(msg)) {
+            return writeError(sock, "WebSocket message must be an object.");
+        }
+        if (!sock.user) { return writeError(sock, "Spectators can't perform game actions."); }
+        if (getSessionUser(parseCookies(req.headers.cookie)) != sock.user) {
+            writeError(sock, "Your session has expired. Please reconnect.");
+            return sock.close(1008, "Session expired");
+        }
         if (db.status == "post-game") { return writeError(sock, "The game has already ended."); }
-        const msg = JSON.parse(rawMsg);
+
         let attempt = null;
         if (msg.type == "move") {
             if (!msg.coord || typeof msg.coord != "string" || !Coord.isCoord(msg.coord)) {
@@ -118,7 +138,7 @@ export function ws_handler(sock, req) {
             }
             attempt = Game.instance.tryUpgrade(sock.user, msg.amount);
         } else if (msg.type == "vote") {
-            if (!msg.hasOwnProperty("patient") || (typeof msg.patient != "string" && msg.patient !== null)) {
+            if (!Object.hasOwn(msg, "patient") || (typeof msg.patient != "string" && msg.patient !== null)) {
                 return writeError(sock, "ws message must include patient - username or null");
             }
             attempt = Game.instance.tryVote(sock.user, msg.patient);
@@ -128,20 +148,32 @@ export function ws_handler(sock, req) {
 
         if (attempt) {
             if (attempt.success) {
-                saveDB();
                 if (msg.type == "vote") {
-                    return sock.send(JSON.stringify({
+                    const savePromise = saveDB();
+                    sock.send(JSON.stringify({
                         type: "updates",
                         updates: attempt.result
                     }));
+                    return savePromise.catch(error => {
+                        console.error("Failed to persist vote", error);
+                        writeError(sock, "Vote changed in memory but could not be saved.");
+                    });
                 }
-                broadcastGameUpdates(attempt.result);
                 if (Game.instance.gameOver) {
                     db.status = "post-game";
-                    saveDB();
-                    broadcast({ type: "winner" });
                 }
-                return;
+                const savePromise = saveDB();
+                broadcastGameUpdates(attempt.result);
+                if (Game.instance.gameOver) {
+                    return savePromise.then(() => broadcast({ type: "winner" })).catch(error => {
+                        console.error("Failed to persist game action", error);
+                        writeError(sock, "Action changed in memory but could not be saved.");
+                    });
+                }
+                return savePromise.catch(error => {
+                    console.error("Failed to persist game action", error);
+                    writeError(sock, "Action changed in memory but could not be saved.");
+                });
             } else {
                 return writeError(sock, attempt.result);
             }

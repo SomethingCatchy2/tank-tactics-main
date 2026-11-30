@@ -1,15 +1,15 @@
-import { clearInvalidSessions } from "./db.js";
-
 export function getSessionUser(cookies) {
-    clearInvalidSessions();
-    if (!cookies["session"]) {
+    const sessionId = cookies["session"];
+    if (typeof sessionId != "string" || !sessionId) {
         return null;
     }
-    let sess = cookies["session"];
-    if (!db.sessions[sess]) {
+    const session = db.sessions[sessionId];
+    if (!session || typeof session != "object" || typeof session.uname != "string" ||
+        !Number.isFinite(session.expires) || session.expires <= Date.now() ||
+        !db.accounts[session.uname]) {
         return null;
     }
-    return db.sessions[sess].uname;
+    return session.uname;
 }
 export function parseCookies(cookies) {
     if (!cookies) { return {}; }
