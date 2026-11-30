@@ -40,7 +40,7 @@
 
                 if(gameState == "in-game" && u.hp <= 0){
                     li.classList.add("playerList-dead");
-                }else if(gameState == "post-game" && u.hp > 0){
+                }else if(gameState == "post-game" && u.winner){
                     li.classList.add("playerList-winner");
                 }
                 ul.appendChild(li);

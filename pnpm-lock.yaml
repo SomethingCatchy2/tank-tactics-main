@@ -11,12 +11,13 @@ importers:
       dotenv:
         specifier: ^16.4.5
         version: 16.6.1
-      nodemon:
-        specifier: ^3.1.7
-        version: 3.1.14
       ws:
         specifier: ^8.18.0
         version: 8.22.1
+    devDependencies:
+      nodemon:
+        specifier: ^3.1.7
+        version: 3.1.14
 
 packages:
 

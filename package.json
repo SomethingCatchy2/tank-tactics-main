@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node server/main.js",
-    "devstart": "nodemon server/main.js -w server/* -w lib/*"
+    "devstart": "nodemon server/main.js -w server/* -w lib/*",
+    "test": "node --test server/*.test.js"
   },
   "repository": {
     "type": "git",
@@ -30,7 +31,9 @@
   "homepage": "https://github.com/GiggioG/tank-tactics#readme",
   "dependencies": {
     "dotenv": "^16.4.5",
-    "nodemon": "^3.1.7",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.7"
   }
 }

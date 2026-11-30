@@ -422,6 +422,8 @@ function parseMessage({ data }) {
         });
     } else if (msg.type == "winner") {
         location.href = "/list";
+    } else if (msg.type == "reset") {
+        location.href = "/account";
     } else if (msg.type == "error") {
         showErrorModal(msg.msg, null);
     }

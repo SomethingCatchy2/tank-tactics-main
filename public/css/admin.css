@@ -1,0 +1,46 @@
+* {
+    margin: 0;
+    padding: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+body {
+    margin: 0;
+}
+
+form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+form label {
+    display: block;
+    width: 100%;
+}
+
+.panel-heading,
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.players {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+}
+
+.player {
+    min-width: 0;
+}
+
+.player h3 {
+    overflow-wrap: anywhere;
+}
+
+.player form input {
+    width: 5rem;
+}

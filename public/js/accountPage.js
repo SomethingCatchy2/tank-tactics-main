@@ -7,7 +7,11 @@ async function _login() {
         return;
     }
 
-    let resp = await fetch(`${location.origin}/api/login?uname=${uname}&passwd=${passwd}`, { method: "POST" });
+    let resp = await fetch(`${location.origin}/api/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ uname, passwd })
+    });
     if (resp.ok) { location.reload(); }
     let text = await resp.text();
     document.querySelector("div.modalBkg.active p.modalError").innerText = text;
@@ -30,11 +34,15 @@ async function _register() {
         return modalError.innerText = errorMsg;
     }
 
-    if (passwd.length < 8) {
-        return modalError.innerText = "Password should be minimum 8 characters long.";
+    if (passwd.length < 12) {
+        return modalError.innerText = "Password should be minimum 12 characters long.";
     }
 
-    let resp = await fetch(`${location.origin}/api/register?uname=${uname}&passwd=${passwd}`, { method: "POST" });
+    let resp = await fetch(`${location.origin}/api/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ uname, passwd })
+    });
     if (resp.ok) { location.reload(); }
     let text = await resp.text();
     modalError.innerText = text;

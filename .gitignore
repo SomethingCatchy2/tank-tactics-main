@@ -1,6 +1,11 @@
 node_modules
 certs
 db.json
+db.json.backup
 log.txt
+data/
 .env
-.disableEval
+.env.*
+!.env.example
+*.pem
+*.key

@@ -1,50 +1,104 @@
-import * as fs from "fs";
-import * as path from "path";
+import * as fs from "node:fs";
+import * as path from "node:path";
 
-export default function public_endpoint(parsed, req, res) {
-    const baseDir = process.cwd();
-    let { pathname, query } = parsed;
-    let filepath = null;
-    if(pathname == "/log"){
-        const logFilePath = path.join(baseDir, "log.txt");
-        if (!fs.existsSync(logFilePath)) { fs.writeFileSync(logFilePath, ""); }
-        return fs.createReadStream(logFilePath).pipe(res);
-    } else if (pathname.startsWith("/lib")) {
-        let libDir = path.join(baseDir, "lib"); //.replace(/\\/g, '/');
-        filepath = path.join(libDir, pathname.replace("lib/", ""));
-        if (!filepath.startsWith(libDir)) { return; }
-    } else {
-        let publicDir = path.join(baseDir, "public"); //.replace(/\\/g, '/');
-        if (pathname == "/") {
-            let defaultPage = {
-                "registration": "account",
-                "in-game": "game",
-                "post-game": "list"
-            }
-            let rediRectPathname = `/${defaultPage[db.status]}.html`;
-            res.writeHead(302, "Found", {Location: rediRectPathname});
-            return res.end();
-        }
-        filepath = path.join(publicDir, pathname);
-        if (!filepath.startsWith(publicDir)) { return; }
-    }
-    if (!fs.existsSync(filepath)) {
-        if (filepath.endsWith("/")) { filepath = filepath.slice(0, -1); }
-        filepath += ".html";
-        if (!fs.existsSync(filepath)) {
-            res.writeHead(404);
-            return res.end(`<h1 style="color:red">Error 404</h1><p style="color:darkred">File not found.</p>`);
-        }
+const MIME_TYPES = new Map([
+    [".html", "text/html; charset=utf-8"],
+    [".css", "text/css; charset=utf-8"],
+    [".js", "text/javascript; charset=utf-8"],
+    [".json", "application/json; charset=utf-8"],
+    [".svg", "image/svg+xml"],
+    [".png", "image/png"],
+    [".jpg", "image/jpeg"],
+    [".jpeg", "image/jpeg"],
+    [".ico", "image/x-icon"]
+]);
+
+function isWithinDirectory(directory, filename) {
+    return filename === directory || filename.startsWith(`${directory}${path.sep}`);
+}
+
+function sendNotFound(res) {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not found.");
+}
+
+export default function publicEndpoint(parsed, req, res) {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+        res.writeHead(405, { Allow: "GET, HEAD" });
+        res.end();
+        return;
     }
 
-    if (path.extname(filepath) == ".js") {
-        res.writeHead(200, {
-            "Content-Type": "text/javascript"
-        });
-    } else if(path.extname(filepath) == ".css"){
-        res.writeHead(200, {
-            "Content-Type": "text/css"
-        });
+    let pathname;
+    try {
+        pathname = decodeURIComponent(parsed.pathname || "/");
+    } catch {
+        res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Invalid request path.");
+        return;
     }
-    return fs.createReadStream(filepath).pipe(res);
+    if (pathname.includes("\0")) {
+        sendNotFound(res);
+        return;
+    }
+
+    if (pathname === "/") {
+        const defaultPage = {
+            registration: "account",
+            "in-game": "game",
+            "post-game": "list"
+        };
+        res.writeHead(302, { Location: `/${defaultPage[db.status] || "account"}.html` });
+        res.end();
+        return;
+    }
+
+    const isLibrary = pathname === "/lib" || pathname.startsWith("/lib/");
+    const rootDirectory = path.resolve(process.cwd(), isLibrary ? "lib" : "public");
+    const relativePath = isLibrary ? pathname.slice(4) : pathname;
+    let filePath = path.resolve(rootDirectory, `.${relativePath}`);
+    if (!isWithinDirectory(rootDirectory, filePath)) {
+        sendNotFound(res);
+        return;
+    }
+
+    if (!fs.existsSync(filePath)) {
+        if (filePath.endsWith(path.sep)) {
+            filePath = filePath.slice(0, -1);
+        }
+        filePath += ".html";
+    }
+    if (!fs.existsSync(filePath)) {
+        sendNotFound(res);
+        return;
+    }
+
+    try {
+        filePath = fs.realpathSync(filePath);
+    } catch {
+        sendNotFound(res);
+        return;
+    }
+    if (!isWithinDirectory(rootDirectory, filePath) || !fs.statSync(filePath).isFile()) {
+        sendNotFound(res);
+        return;
+    }
+
+    res.writeHead(200, {
+        "Content-Type": MIME_TYPES.get(path.extname(filePath).toLowerCase()) || "application/octet-stream",
+        "Content-Length": fs.statSync(filePath).size
+    });
+    if (req.method === "HEAD") {
+        res.end();
+        return;
+    }
+    const stream = fs.createReadStream(filePath);
+    stream.on("error", () => {
+        if (!res.headersSent) {
+            sendNotFound(res);
+        } else {
+            res.destroy();
+        }
+    });
+    stream.pipe(res);
 }

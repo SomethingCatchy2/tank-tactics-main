@@ -1,228 +1,457 @@
-import * as querystring from "querystring";
-import * as ws from "ws";
-import * as fs from "fs";
-import * as url from "url";
-import * as https from "http";
-import * as crypto from "crypto";
-import { saveDB } from "./db.js";
+import * as querystring from "node:querystring";
+import * as crypto from "node:crypto";
+import * as url from "node:url";
+import { backupDB, saveDB } from "./db.js";
 import { getSessionUser, parseCookies } from "./cookies.js";
+import { createPasswordRecord, constantTimeEqual, getAdminPasswordConfig, isAllowedOrigin, verifyPassword } from "./security.js";
+import { allowRateLimit } from "./rate_limit.js";
+import {
+    broadcastGameEnded,
+    broadcastGameUpdates,
+    broadcastPrivateUpdates,
+    closeSessionSockets,
+    resetGameSockets
+} from "./ws.js";
+import { Coord } from "../lib/coord.js";
 import Game from "./game.js";
-import { beginApGivingInterval } from "./main.js";
+import { beginApGivingInterval, stopApGivingInterval } from "./main.js";
 
-const COOKIE_EXPIRY = 2 * 24 * 60 * 60 * 1000;/// millis
-
-const getHash = e => crypto.createHash("sha256").update(e).digest("base64");
+const COOKIE_EXPIRY = 2 * 24 * 60 * 60 * 1000;
+const ADMIN_SESSION_EXPIRY = 4 * 60 * 60 * 1000;
+const RESERVED_USERNAMES = new Set(["__proto__", "constructor", "prototype"]);
 const genUuid = () => crypto.randomUUID();
-const genSalt = () => crypto.randomBytes(4).toString("base64");
-const getUTCDateAfterMilis = milis => new Date(Number(new Date()) + milis);
-const getYesterday = () => new Date(Number(new Date) - 24 * 60 * 60 * 1000);
+const adminSessions = new Map();
 
-function list_users() {
-    let list = Object.keys(db.accounts).map(e => ({
-        name: e,
-        hp: (db.status != "registration" ? Game.instance.players[e].hp : 1)
+function sessionCookie(session, expires) {
+    const secure = process.env.COOKIE_SECURE !== "false" ? "; Secure" : "";
+    return `session=${session}; Max-Age=${COOKIE_EXPIRY / 1000}; Expires=${expires.toUTCString()}; Path=/; HttpOnly; SameSite=Strict${secure}`;
+}
+
+function clearSessionCookie() {
+    const secure = process.env.COOKIE_SECURE !== "false" ? "; Secure" : "";
+    return `session=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/; HttpOnly; SameSite=Strict${secure}`;
+}
+
+function listUsers() {
+    const list = Object.keys(db.accounts).map(name => ({
+        name,
+        hp: db.status !== "registration" ? Game.instance?.players[name]?.hp ?? 0 : 1,
+        winner: db.status === "post-game" && Game.instance?.winner === name
     }));
     return { status: 200, data: JSON.stringify(list) };
 }
 
-function _createSession(uname) {
-    let session = genUuid();
-    let expires = getUTCDateAfterMilis(COOKIE_EXPIRY);
-    db.sessions[session] = { uname, expires: Number(expires) };
+function createSession(uname) {
+    const sessionId = genUuid();
+    const expires = new Date(Date.now() + COOKIE_EXPIRY);
+    db.sessions[sessionId] = { uname, expires: Number(expires) };
     saveDB();
-    return { status: 204, setCookies: [`session=${session}; expires=${expires.toUTCString()}; path=/`] };
+    return { status: 204, setCookies: [sessionCookie(sessionId, expires)] };
 }
 
-function register(query, cookies) {
+function parseFormBody(req) {
+    if (!req.body || !req.headers["content-type"]?.startsWith("application/x-www-form-urlencoded")) {
+        return null;
+    }
+    return querystring.parse(req.body);
+}
+
+function isValidCredentials(form) {
+    return form && typeof form.uname === "string" &&
+        typeof form.passwd === "string" &&
+        form.uname.length > 0 && form.passwd.length > 0 &&
+        form.uname.length <= 20 && form.passwd.length <= 1024;
+}
+
+async function register(form, cookies) {
     if (getSessionUser(cookies)) {
         return { status: 400, data: "You can't register when you're logged in." };
     }
-
-    if (!query["uname"] || !query["passwd"]) {
-        return { status: 400, data: "Must include `uname` and `passwd` query params." };
+    if (!isValidCredentials(form)) {
+        return { status: 400, data: "Must provide a username and password in the request body." };
     }
-    let { uname, passwd } = query;
-    /// validate uname
-    let unameRegex = /^[\w-_]{4,20}$/;
-    if (!unameRegex.test(uname)) {
+    const { uname, passwd } = form;
+    if (!/^[A-Za-z0-9_-]{4,20}$/.test(uname) || RESERVED_USERNAMES.has(uname)) {
         return { status: 400, data: "Username doesn't match requirements." };
     }
-    /// check availability
-    if (db.accounts[uname]) {
-        return { status: 400, data: "Username is taken." }
+    if (Object.hasOwn(db.accounts, uname)) {
+        return { status: 400, data: "Username is taken." };
     }
-    /// validate passwd
-    if (passwd.length < 8) {
-        return { status: 400, data: "Password should be minimum 8 characters long." };
+    if (passwd.length < 12) {
+        return { status: 400, data: "Password should be at least 12 characters long." };
     }
-    /// valid: register
-    let salt = genSalt();
-    db.accounts[uname] = {
-        uname,
-        salt,
-        passwd: getHash(passwd + salt),
-    }
+
+    db.accounts[uname] = { uname, ...await createPasswordRecord(passwd) };
     saveDB();
-    return _createSession(uname);
+    return createSession(uname);
 }
 
-function login(query, cookies) {
+async function login(form, cookies) {
     if (getSessionUser(cookies)) {
         return { status: 400, data: "You have already logged in." };
     }
+    if (!isValidCredentials(form)) {
+        return { status: 400, data: "Must provide a username and password in the request body." };
+    }
+    const account = Object.hasOwn(db.accounts, form.uname) ? db.accounts[form.uname] : null;
+    const verification = account
+        ? await verifyPassword(form.passwd, account)
+        : { valid: false, needsRehash: false };
+    if (!verification.valid) {
+        return { status: 401, data: "Invalid username or password." };
+    }
 
-    if (!query["uname"] || !query["passwd"]) {
-        return { status: 400, data: "Must include `uname` and `passwd` query params." };
+    if (verification.needsRehash) {
+        Object.assign(account, await createPasswordRecord(form.passwd));
+        saveDB();
     }
-    let { uname, passwd } = query;
-    if (!db.accounts[uname]) {
-        return { status: 401, data: "This user does not exist." };
-    }
-    let account = db.accounts[uname];
-    let pwdHash = getHash(passwd + account.salt);
-    if (account.passwd != pwdHash) {
-        return { status: 401, data: "Wrong password." };
-    }
-    /// valid: login
-    return _createSession(uname);
+    return createSession(account.uname);
 }
 
-function _changePassword(uname, newPassword){
-    if(!db.accounts[uname]){ return {status: 401, data: "This user does not exist." }; }
-    const newSalt = genSalt();
-    db.accounts[uname].salt = newSalt;
-    db.accounts[uname].passwd = getHash(newPassword + newSalt);
-    for(const sess in db.sessions){
-	if(db.sessions[sess].uname == uname){
-	    delete db.sessions[sess];
-	}
+function logout(cookies) {
+    const sessionId = cookies.session;
+    if (!sessionId || !db.sessions[sessionId]) {
+        return { status: 401, data: "Not logged in.", setCookies: [clearSessionCookie()] };
     }
+    closeSessionSockets(sessionId);
+    delete db.sessions[sessionId];
     saveDB();
-    return {status: 200, data: `${uname}'s password successfuly changed`};
+    return { status: 200, data: "Removed session.", setCookies: [clearSessionCookie()] };
 }
 
+function whoami(cookies) {
+    return { status: 200, data: JSON.stringify(getSessionUser(cookies)) };
+}
 
-function logout(query, cookies) {
-    if (!cookies["session"]) {
-        return { status: 401, data: "Not logged in." };
+function unregister(cookies) {
+    const uname = getSessionUser(cookies);
+    if (!uname) {
+        return { status: 401, data: "Not logged in.", setCookies: [clearSessionCookie()] };
     }
-    let sess = cookies["session"];
-    if (!db.sessions[sess]) {
-        return { status: 401, data: "Invalid session.", setCookies: [`session=null; expires=${getYesterday().toUTCString()}; path=/`] };
+    for (const [sessionId, session] of Object.entries(db.sessions)) {
+        if (session.uname === uname) {
+            closeSessionSockets(sessionId);
+            delete db.sessions[sessionId];
+        }
     }
-    delete db.sessions[sess];
+    delete db.accounts[uname];
     saveDB();
-    return { status: 200, data: "Removed session.", setCookies: [`session=null; expires=${getYesterday().toUTCString()}; path=/`] }
+    return { status: 200, data: "Unregistered.", setCookies: [clearSessionCookie()] };
 }
 
-function whoami(query, cookies) {
-    let user = getSessionUser(cookies);
-    return { status: 200, data: JSON.stringify(user) };
-}
-
-function unregister(query, cookies) {
-    let user = getSessionUser(cookies);
-    if (!user) {
-        return { status: 401, data: "Not logged in" };
+function startGame() {
+    if (db.status !== "registration") {
+        return { status: 400, data: "You can only start the game while in the registration stage." };
     }
-    delete db.accounts[user];
-    saveDB();
-    return { status: 200, data: "Unregistered.", setCookies: [`session=null; expires=${getYesterday().toUTCString()}; path=/`] }
-}
+    if (Object.keys(db.accounts).length < 2) {
+        return { status: 400, data: "At least two accounts are required to start a game." };
+    }
 
-function getGameStatus(query, cookies) {
-    return { status: 200, data: db.status };
-}
-
-function _startGame(){
     db.status = "in-game";
     Game.instance = new Game(Object.keys(db.accounts));
     db.firstGaveOutAP = null;
     db.lastGaveOutAP = null;
     saveDB();
     beginApGivingInterval();
-    return { status: 201, data: Game.instance.serialise() };
+    return { status: 201, data: "Game started." };
 }
 
-function startGame(query, cookies) {
-    if (db.status != "registration") {
-        return { status: 400, data: "You can only start the game while in the registration stage." };
-    }
-    if (!query["password"]) {
-        return { status: 400, data: "Must include administrator password." };
-    }
-    let password = query["password"];
-    if (password !== process.env.ADMIN_PASSWORD) {
-        return { status: 401, data: "Wrong administrator password." };
-    }
-    /// valid: create game
-    return _startGame();
+function adminCookie(token) {
+    const expires = new Date(Date.now() + ADMIN_SESSION_EXPIRY);
+    const secure = process.env.COOKIE_SECURE !== "false" ? "; Secure" : "";
+    return `admin_session=${token}; Max-Age=${ADMIN_SESSION_EXPIRY / 1000}; Expires=${expires.toUTCString()}; Path=/api/admin; HttpOnly; SameSite=Strict${secure}`;
 }
 
-function _evalJS(code) {
-    let returnValue;
-    try {
-        returnValue = eval(code);
-        return { status: 200, data: `${returnValue}` };
-    } catch (error) {
-        return { status: 500, data: `${error}` };
-    }
+function clearAdminCookie() {
+    const secure = process.env.COOKIE_SECURE !== "false" ? "; Secure" : "";
+    return `admin_session=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/api/admin; HttpOnly; SameSite=Strict${secure}`;
 }
 
-function evalJS(query, cookies, req) {
-    if (!query["password"]) {
-        return { status: 400, data: "Must include administrator password." };
+function adminSession(cookies) {
+    const token = cookies.admin_session;
+    const session = typeof token === "string" ? adminSessions.get(token) : null;
+    if (!session) return null;
+    if (session.expiresAt <= Date.now()) {
+        adminSessions.delete(token);
+        return null;
     }
-    let password = query["password"];
-    if (password !== process.env.ADMIN_PASSWORD) {
-        return { status: 401, data: "Wrong administrator password." };
+    return token;
+}
+
+function adminJson(status, message, additional = {}) {
+    return {
+        status,
+        data: JSON.stringify({ message, ...additional }),
+        contentType: "application/json; charset=utf-8"
+    };
+}
+
+function adminLogin(form) {
+    if (typeof form?.password !== "string" || form.password.length > 1024 ||
+        !constantTimeEqual(form.password, getAdminPasswordConfig())) {
+        return adminJson(401, "Invalid administrator password.");
     }
-    if (fs.existsSync(".disableEval")) {
-        return { status: 400, data: "Eval is disabled." };
+    const now = Date.now();
+    for (const [token, session] of adminSessions) {
+        if (session.expiresAt <= now) adminSessions.delete(token);
     }
-    /// valid: eval
-    return _evalJS(req.body);
+    if (adminSessions.size >= 8) {
+        return adminJson(429, "Too many active administrator sessions. Log out another session first.");
+    }
+    const token = crypto.randomBytes(32).toString("base64url");
+    adminSessions.set(token, { expiresAt: now + ADMIN_SESSION_EXPIRY });
+    return {
+        ...adminJson(200, "Signed in."),
+        setCookies: [adminCookie(token)]
+    };
+}
+
+function adminState() {
+    const players = db.status === "registration"
+        ? Object.keys(db.accounts).map(name => ({ name }))
+        : Object.values(Game.instance?.players || {}).map(player => ({
+            name: player.name,
+            hp: player.hp,
+            ap: player.ap,
+            range: player.range,
+            pos: player.pos
+        }));
+    return adminJson(200, "Current game state.", {
+        status: db.status,
+        dim: Game.instance?.dim ?? null,
+        players
+    });
+}
+
+function adminStart() {
+    const result = startGame();
+    return adminJson(result.status, result.data);
+}
+
+function finishAdminChanges(changes) {
+    const privateChanges = changes.filter(change => change.stat === "vote");
+    const publicChanges = changes.filter(change => change.stat !== "vote");
+    if (Game.instance.gameOver) {
+        db.status = "post-game";
+        stopApGivingInterval();
+    }
+    saveDB();
+    broadcastGameUpdates(publicChanges);
+    broadcastPrivateUpdates(privateChanges);
+    if (Game.instance.gameOver) broadcastGameEnded();
+}
+
+function adminGiveAp(form) {
+    if (db.status !== "in-game" || !Game.instance) {
+        return adminJson(400, "A game is not currently in progress.");
+    }
+    const amount = Number(form?.amount);
+    const attempt = Game.instance.adminGiveAp(form?.player, amount);
+    if (!attempt.success) return adminJson(400, attempt.result);
+    finishAdminChanges(attempt.result);
+    return adminJson(200, `Granted ${amount} AP to ${form.player}.`);
+}
+
+function adminMove(form) {
+    if (db.status !== "in-game" || !Game.instance) {
+        return adminJson(400, "A game is not currently in progress.");
+    }
+    const row = Number(form?.row);
+    const column = Number(form?.column);
+    if (!Number.isInteger(row) || !Number.isInteger(column)) {
+        return adminJson(400, "Row and column must be whole numbers.");
+    }
+    const attempt = Game.instance.adminMove(form?.player, new Coord(row, column));
+    if (!attempt.success) return adminJson(400, attempt.result);
+    finishAdminChanges(attempt.result);
+    return adminJson(200, `Moved ${form.player}.`);
+}
+
+function adminKill(form) {
+    if (db.status !== "in-game" || !Game.instance) {
+        return adminJson(400, "A game is not currently in progress.");
+    }
+    const attempt = Game.instance.adminKill(form?.player);
+    if (!attempt.success) return adminJson(400, attempt.result);
+    finishAdminChanges(attempt.result);
+    return adminJson(200, `Eliminated ${form.player}.`);
+}
+
+function adminEndGame() {
+    if (db.status !== "in-game" || !Game.instance) {
+        return adminJson(400, "A game is not currently in progress.");
+    }
+    Game.instance.gameOver = true;
+    Game.instance.winner = null;
+    db.status = "post-game";
+    stopApGivingInterval();
+    saveDB();
+    broadcastGameEnded();
+    return adminJson(200, "Game ended. No winner was declared.");
+}
+
+function adminRemovePlayer(form) {
+    const player = form?.player;
+    if (db.status !== "registration") {
+        return adminJson(400, "Accounts can only be removed during registration.");
+    }
+    if (typeof player !== "string" || !Object.hasOwn(db.accounts, player)) {
+        return adminJson(404, "That account does not exist.");
+    }
+    for (const [sessionId, session] of Object.entries(db.sessions)) {
+        if (session.uname === player) {
+            closeSessionSockets(sessionId);
+            delete db.sessions[sessionId];
+        }
+    }
+    delete db.accounts[player];
+    saveDB();
+    return adminJson(200, `Removed the ${player} account.`);
+}
+
+function adminReset(form) {
+    if (form?.confirmation !== "RESET") {
+        return adminJson(400, 'Type "RESET" to confirm clearing all accounts and game data.');
+    }
+    saveDB();
+    backupDB();
+    stopApGivingInterval();
+    resetGameSockets();
+    db.status = "registration";
+    db.accounts = {};
+    db.sessions = {};
+    db.gameState = null;
+    db.firstGaveOutAP = null;
+    db.lastGaveOutAP = null;
+    Game.instance = null;
+    adminSessions.clear();
+    saveDB();
+    return {
+        ...adminJson(200, "Database reset. A private backup was saved as db.json.backup."),
+        setCookies: [clearAdminCookie()]
+    };
+}
+
+function rateLimitKey(req, action) {
+    let address = req.socket.remoteAddress || "unknown";
+    if (process.env.TRUST_PROXY === "true") {
+        const forwardedAddress = req.headers["x-forwarded-for"]?.split(",").at(-1)?.trim();
+        if (forwardedAddress && forwardedAddress.length <= 64) {
+            address = forwardedAddress;
+        }
+    }
+    return `${action}:${address}`;
+}
+
+function applyRateLimit(req, action) {
+    const policy = action === "login"
+        ? { limit: 10, windowMs: 15 * 60 * 1000 }
+        : action === "register"
+            ? { limit: 8, windowMs: 60 * 60 * 1000 }
+            : action === "adminLogin"
+                ? { limit: 5, windowMs: 15 * 60 * 1000 }
+            : { limit: 5, windowMs: 15 * 60 * 1000 };
+    return allowRateLimit(rateLimitKey(req, action), policy.limit, policy.windowMs);
 }
 
 /**
- * 
- * @param {url.URL} parsed
- * @param {https.IncomingMessage} req
- * @param {https.ServerResponse<https.IncomingMessage>} res
- * @returns {void}
+ * @param {url.UrlWithStringQuery} parsed
+ * @param {import("node:http").IncomingMessage} req
+ * @param {import("node:http").ServerResponse} res
  */
-export default function api_endpoint(parsed, req, res) {
-    let pathname = parsed.pathname;
-    let query = querystring.parse(parsed.query);
-    const endpoint = pathname.slice(5);
+export default async function apiEndpoint(parsed, req, res) {
+    const endpoint = parsed.pathname.slice(5);
     const cookies = parseCookies(req.headers.cookie);
-    let status = 500, data = null, setCookies = null;
-    if (endpoint == "list_users" && req.method == "GET") {
-        ({ status, data, setCookies } = list_users(query, cookies));
-    } else if (endpoint == "register" && req.method == "POST" && db.status == "registration") {
-        ({ status, data, setCookies } = register(query, cookies));
-    } else if (endpoint == "login" && req.method == "POST") {
-        ({ status, data, setCookies } = login(query, cookies));
-    } else if (endpoint == "logout" && req.method == "DELETE") {
-        ({ status, data, setCookies } = logout(query, cookies));
-    } else if (endpoint == "whoami" && req.method == "GET") {
-        ({ status, data, setCookies } = whoami(query, cookies));
-    } else if (endpoint == "unregister" && req.method == "DELETE" && db.status == "registration") {
-        ({ status, data, setCookies } = unregister(query, cookies));
-    } else if (endpoint == "getGameState" && req.method == "GET") {
-        ({ status, data, setCookies } = getGameStatus(query, cookies));
-    } else if (endpoint == "startGame" && req.method == "GET") {
-        ({ status, data, setCookies } = startGame(query, cookies));
-    } else if (endpoint == "evalJS" && req.method == "POST") {
-        ({ status, data, setCookies } = evalJS(query, cookies, req));
-    } else {
-        status = 404;
-        data = "Error 404: Not found.";
+    let result;
+
+    try {
+        const isMutation = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
+        const isAdminMutation = (endpoint.startsWith("admin/") || endpoint === "startGame") && isMutation;
+        if (isAdminMutation && !isAllowedOrigin(req.headers.origin)) {
+            result = { status: 403, data: "Request origin is not allowed." };
+        } else if (isMutation && req.headers.origin && !isAllowedOrigin(req.headers.origin)) {
+            result = { status: 403, data: "Request origin is not allowed." };
+        } else if (endpoint.startsWith("admin/") && endpoint !== "admin/login" &&
+            isMutation && !adminSession(cookies)) {
+            result = {
+                ...adminJson(401, "Administrator sign-in required."),
+                setCookies: [clearAdminCookie()]
+            };
+        } else if (endpoint === "list_users" && req.method === "GET") {
+            result = listUsers();
+        } else if (endpoint === "register" && req.method === "POST" && db.status === "registration") {
+            if (!applyRateLimit(req, "register")) {
+                result = { status: 429, data: "Too many registration attempts. Try again later." };
+            } else {
+                result = await register(parseFormBody(req), cookies);
+            }
+        } else if (endpoint === "login" && req.method === "POST") {
+            if (!applyRateLimit(req, "login")) {
+                result = { status: 429, data: "Too many login attempts. Try again later." };
+            } else {
+                result = await login(parseFormBody(req), cookies);
+            }
+        } else if (endpoint === "logout" && req.method === "DELETE") {
+            result = logout(cookies);
+        } else if (endpoint === "whoami" && req.method === "GET") {
+            result = whoami(cookies);
+        } else if (endpoint === "unregister" && req.method === "DELETE" && db.status === "registration") {
+            result = unregister(cookies);
+        } else if (endpoint === "getGameState" && req.method === "GET") {
+            result = { status: 200, data: db.status };
+        } else if (endpoint === "admin/session" && req.method === "GET") {
+            result = adminJson(200, "Session status.", { authenticated: Boolean(adminSession(cookies)) });
+        } else if (endpoint === "admin/login" && req.method === "POST") {
+            if (!applyRateLimit(req, "adminLogin")) {
+                result = adminJson(429, "Too many administrator sign-in attempts. Try again later.");
+            } else {
+                result = adminLogin(parseFormBody(req));
+            }
+        } else if (endpoint === "admin/state" && req.method === "GET") {
+            if (!adminSession(cookies)) {
+                result = adminJson(401, "Administrator sign-in required.");
+            } else {
+                result = adminState();
+            }
+        } else if (endpoint === "admin/logout" && req.method === "POST") {
+            adminSessions.delete(cookies.admin_session);
+            result = {
+                ...adminJson(200, "Signed out."),
+                setCookies: [clearAdminCookie()]
+            };
+        } else if (endpoint === "admin/start" && req.method === "POST") {
+            result = adminStart();
+        } else if (endpoint === "admin/end" && req.method === "POST") {
+            result = adminEndGame();
+        } else if (endpoint === "admin/ap" && req.method === "POST") {
+            result = adminGiveAp(parseFormBody(req));
+        } else if (endpoint === "admin/move" && req.method === "POST") {
+            result = adminMove(parseFormBody(req));
+        } else if (endpoint === "admin/kill" && req.method === "POST") {
+            result = adminKill(parseFormBody(req));
+        } else if (endpoint === "admin/remove-player" && req.method === "POST") {
+            result = adminRemovePlayer(parseFormBody(req));
+        } else if (endpoint === "admin/reset" && req.method === "POST") {
+            result = adminReset(parseFormBody(req));
+        } else if (endpoint.startsWith("admin/")) {
+            result = adminJson(404, "Administrator endpoint not found.");
+        } else if (endpoint === "startGame" && req.method === "POST") {
+            result = { status: 404, data: "Use the administrator control panel to start the game." };
+        } else {
+            result = { status: 404, data: "Error 404: Not found." };
+        }
+    } catch (error) {
+        console.error("API operation failed:", error.message);
+        result = { status: 500, data: "The request could not be completed." };
     }
 
-    if (setCookies) {
-        res.setHeader("Set-Cookie", setCookies);
+    res.setHeader("Cache-Control", "no-store");
+    if (result.setCookies) {
+        res.setHeader("Set-Cookie", result.setCookies);
     }
-    res.writeHead(status);
-    res.end(data);
+    if (result.contentType) {
+        res.setHeader("Content-Type", result.contentType);
+    }
+    res.writeHead(result.status);
+    res.end(result.data ?? "");
 }

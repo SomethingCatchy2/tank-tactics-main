@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Administrator controls - Tank Tactics</title>
+    <link rel="stylesheet" href="./css/admin.css">
+    <script type="module" src="./js/adminPage.js"></script>
+</head>
+
+<body>
+    <main>
+        <h1>Administrator controls</h1>
+        <p class="notice">This page uses the server's administrator password. Keep it private.</p>
+        <p id="message" role="status" aria-live="polite"></p>
+
+        <section id="loginPanel">
+            <h2>Sign in</h2>
+            <form id="loginForm">
+                <label for="adminPassword">Administrator password</label>
+                <input id="adminPassword" name="password" type="password"
+                    autocomplete="current-password" required maxlength="1024">
+                <button type="submit">Sign in</button>
+            </form>
+        </section>
+
+        <section id="controlsPanel" hidden>
+            <div class="panel-heading">
+                <h2>Game management</h2>
+                <button id="logoutButton" type="button" class="secondary">Sign out</button>
+            </div>
+            <p>Game phase: <strong id="gameStatus"></strong></p>
+            <div id="gameActions" class="actions">
+                <button id="startButton" type="button">Start game</button>
+                <button id="endButton" type="button" class="secondary">End game</button>
+                <button id="resetButton" type="button" class="danger">Reset database</button>
+            </div>
+            <h2>Players and accounts</h2>
+            <div id="players" class="players"></div>
+        </section>
+    </main>
+</body>
+
+</html>

@@ -6,58 +6,109 @@ import * as path from "path";
 import * as ws from "ws";
 import { initDB, saveDB, clearInvalidSessions } from "./db.js";
 import Game from "./game.js";
-import { Coord } from "../lib/coord.js"
-import Grid from "../lib/grid.js"
 import public_endpoint from "./public_endpoint.js";
 import api_endpoint from "./api.js";
 import { ws_handler, giveOutApAndBroadcastResults } from "./ws.js"
 import dotEnv from "dotenv";
 import { getMostRecentApGrantAt, getNextApGrantAt, validateApSchedule } from "./ap_schedule.js";
+import { getAdminPasswordConfig, getPublicOrigin, isAllowedOrigin, validateProductionTransport } from "./security.js";
+
+const envPath = path.resolve(".env");
+if (fs.existsSync(envPath)) {
+    const envStat = fs.lstatSync(envPath);
+    if (envStat.isSymbolicLink() || !envStat.isFile()) {
+        throw new Error(".env must be a regular, non-symlink file.");
+    }
+    fs.chmodSync(envPath, 0o600);
+}
 dotEnv.config();
-if(!process.env.ADMIN_PASSWORD){ process.env.ADMIN_PASSWORD = "password"; }
+getAdminPasswordConfig();
+const PORT = Number(process.env.PORT || 8080);
+if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+    throw new Error("PORT must be an integer from 1 through 65535.");
+}
+getPublicOrigin();
+validateProductionTransport();
 const AP_GIVE_TIME = process.env.AP_GIVE_TIME || "19:00";
 const AP_TIME_ZONE = process.env.AP_TIME_ZONE || "America/Denver";
 validateApSchedule(AP_GIVE_TIME, AP_TIME_ZONE);
 
 initDB();
 
+const MAX_REQUEST_BODY_BYTES = 16 * 1024;
 const httpListener = async (req, res) => {
-    req.body = await new Promise((resolve, reject) => {
-        let requestBody = [];
-        req.on("data", chunk => requestBody.push(chunk) );
-        req.on("end", ()=>{
-            resolve(Buffer.concat(requestBody).toString());
-        });
-    });
-    let parsed = url.parse(req.url);
-    let pathname = parsed.pathname;
-    if (pathname == "/") {
-        pathname = "/index.html";
+    try {
+        const chunks = [];
+        let bodyBytes = 0;
+        let tooLarge = false;
+        for await (const chunk of req) {
+            bodyBytes += chunk.length;
+            if (bodyBytes > MAX_REQUEST_BODY_BYTES) {
+                tooLarge = true;
+                chunks.length = 0;
+            } else if (!tooLarge) {
+                chunks.push(chunk);
+            }
+        }
+        if (tooLarge) {
+            res.writeHead(413, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end("Request body is too large.");
+            return;
+        }
+        req.body = Buffer.concat(chunks).toString("utf8");
+        const parsed = url.parse(req.url);
+        const pathname = parsed.pathname || "/";
+        if (pathname.startsWith("/api/")) {
+            await api_endpoint(parsed, req, res);
+            return;
+        }
+        public_endpoint(parsed, req, res);
+    } catch (error) {
+        console.error("Request handling failed:", error.message);
+        if (!res.headersSent) {
+            res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end("Request could not be processed.");
+        } else {
+            res.destroy();
+        }
     }
-    if (pathname.startsWith("/api")) {
-        return api_endpoint(parsed, req, res);
-    }
-    return public_endpoint(parsed, req, res);
 };
 let webServer;
 function serverCreatedCallback(){
     console.log(`listening on ${JSON.stringify(webServer.address())}`);
 }
+const requestHandler = (req, res) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("X-Frame-Options", "DENY");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    if (process.env.NODE_ENV === "production") {
+        res.setHeader("Strict-Transport-Security", "max-age=31536000");
+    }
+    httpListener(req, res);
+};
 if(process.env.USE_HTTPS == "true"){
+    if (!process.env.KEY_PATH || !process.env.CRT_PATH) {
+        throw new Error("KEY_PATH and CRT_PATH are required when USE_HTTPS=true.");
+    }
     webServer = https.createServer({
         key: fs.readFileSync(process.env.KEY_PATH),
         cert: fs.readFileSync(process.env.CRT_PATH),
-    }, httpListener).listen(process.env.PORT, serverCreatedCallback);
+    }, requestHandler).listen(PORT, process.env.HOST || "127.0.0.1", serverCreatedCallback);
 }else{
-    webServer = http.createServer(httpListener).listen(process.env.PORT || 8080, serverCreatedCallback);
+    webServer = http.createServer(requestHandler)
+        .listen(PORT, process.env.HOST || "127.0.0.1", serverCreatedCallback);
 }
 
 let webSocketServer = new ws.WebSocketServer({
     server: webServer,
-    path: "/api/ws"
+    path: "/api/ws",
+    maxPayload: MAX_REQUEST_BODY_BYTES,
+    perMessageDeflate: false
 });
 webSocketServer.on("connection", ws_handler);
 webSocketServer.shouldHandle = function (req) {
+    if (this.clients.size >= 500) { return false; }
+    if (!isAllowedOrigin(req.headers.origin)) { return false; }
     if (db.status == "registration") { return false; }
 
     /// from default shouldHandle function
@@ -70,6 +121,9 @@ webSocketServer.shouldHandle = function (req) {
 
     return true;
 }
+webServer.requestTimeout = 30_000;
+webServer.headersTimeout = 35_000;
+webServer.maxConnections = 1000;
 
 // main
 if (db.status != "registration") {
@@ -109,6 +163,13 @@ export function beginApGivingInterval() {
         giveOutApAndBroadcastResults();
     }
     scheduleNextApGrant();
+}
+
+export function stopApGivingInterval() {
+    if (apGivingTimeout != null) {
+        clearTimeout(apGivingTimeout);
+        apGivingTimeout = null;
+    }
 }
 
 if (db.status == "in-game") {

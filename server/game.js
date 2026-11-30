@@ -1,4 +1,4 @@
-import { appendFileSync } from "fs";
+import { appendPrivateLog } from "./data_paths.js";
 import Queue from "../lib/queue.js";
 import {Coord, crd} from "../lib/coord.js";
 const { ringDist } = Coord;
@@ -30,7 +30,7 @@ const FAIL = err => ({ success: false, result: err });
  * @returns {{success: boolean, result: change[]}}
  */
 const SUCCEED = (changes, event, writeLog=true) => {
-    if(writeLog) appendFileSync("log.txt", `[${humanTimestamp()}] ${event}\r\n`);
+    if(writeLog) appendPrivateLog(`[${humanTimestamp()}] ${event}\r\n`);
     return { success: true, result: changes };
 };
 
@@ -42,7 +42,7 @@ export default class Game {
         this.dim = Math.ceil(users.length); /// original was twenty two by twenty two
         this.grid = new Grid(this.dim);
         let positions = spreadPlayers(users.length, this.dim);
-        this.players = {};
+        this.players = Object.create(null);
         this.alivePlayers = users.length;
         users.forEach((uname, idx) => {
             this.players[uname] = {
@@ -106,6 +106,55 @@ export default class Game {
     _win(winner) {
         this.winner = winner;
         this.gameOver = true;
+    }
+    adminGiveAp(player, amount) {
+        const target = this.players[player];
+        if (this.gameOver) return FAIL("The game has already ended.");
+        if (!target || target.hp <= 0) return FAIL("That player is not alive.");
+        if (!Number.isSafeInteger(amount) || amount < 1 || amount > 10000 ||
+            target.ap + amount > 1000000) {
+            return FAIL("AP grant must be between 1 and 10,000 and keep the total below 1,000,000.");
+        }
+        target.ap += amount;
+        return SUCCEED(this._changes(player, ["ap"]), `Administrator granted ${amount} AP to ${player}`);
+    }
+    adminMove(player, pos) {
+        const target = this.players[player];
+        if (this.gameOver) return FAIL("The game has already ended.");
+        if (!target || target.hp <= 0) return FAIL("That player is not alive.");
+        if (!pos || !Number.isInteger(pos.r) || !Number.isInteger(pos.c) || !pos.inBounds(this.dim)) {
+            return FAIL("That space is outside of the board.");
+        }
+        if (this.grid[pos] != null) return FAIL("That space is occupied.");
+        this.grid[target.pos] = null;
+        this.grid[pos] = player;
+        target.pos = pos;
+        return SUCCEED(this._changes(player, ["pos"]), `Administrator moved ${player} to ${pos}`);
+    }
+    adminKill(player) {
+        const target = this.players[player];
+        if (this.gameOver) return FAIL("The game has already ended.");
+        if (!target || target.hp <= 0) return FAIL("That player is not alive.");
+
+        target.hp = 0;
+        this.alivePlayers--;
+        const changes = this._changes(player, ["hp"]);
+        if (target.pos != null) {
+            this.grid[target.pos] = null;
+            target.pos = null;
+            changes.push(...this._changes(player, ["pos"]));
+        }
+        for (const uname in this.players) {
+            if (this.players[uname].vote === player) {
+                this.players[uname].vote = null;
+                changes.push(...this._changes(uname, ["vote"]));
+            }
+        }
+        if (this.alivePlayers <= 1) {
+            const winner = Object.values(this.players).find(candidate => candidate.hp > 0);
+            this._win(winner?.name ?? null);
+        }
+        return SUCCEED(changes, `Administrator eliminated ${player}`);
     }
     /**
      * 

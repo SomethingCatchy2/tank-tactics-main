@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import Game from "./game.js";
+import { getDataPath } from "./data_paths.js";
+import { initDB, saveDB } from "./db.js";
+
+test("database creation and replacement are private and atomic", () => {
+    const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "tank-tactics-db-"));
+    const previousDirectory = process.env.DATA_DIR;
+    process.env.DATA_DIR = dataDirectory;
+    Game.instance = null;
+    try {
+        initDB();
+        const dbPath = getDataPath("db.json");
+        assert.equal(fs.statSync(dbPath).mode & 0o777, 0o600);
+        db.accounts.alice = { uname: "alice" };
+        saveDB();
+        assert.deepEqual(JSON.parse(fs.readFileSync(dbPath, "utf8")).accounts, {
+            alice: { uname: "alice" }
+        });
+        assert.deepEqual(fs.readdirSync(dataDirectory).sort(), ["db.json"]);
+    } finally {
+        if (previousDirectory === undefined) {
+            delete process.env.DATA_DIR;
+        } else {
+            process.env.DATA_DIR = previousDirectory;
+        }
+        fs.rmSync(dataDirectory, { recursive: true, force: true });
+    }
+});
+
+test("invalid existing database files are preserved for recovery", () => {
+    const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "tank-tactics-invalid-db-"));
+    const previousDirectory = process.env.DATA_DIR;
+    process.env.DATA_DIR = dataDirectory;
+    const dbPath = path.join(dataDirectory, "db.json");
+    fs.writeFileSync(dbPath, "{broken", { mode: 0o600 });
+    try {
+        assert.throws(() => initDB(), /valid JSON/);
+        assert.equal(fs.readFileSync(dbPath, "utf8"), "{broken");
+    } finally {
+        if (previousDirectory === undefined) {
+            delete process.env.DATA_DIR;
+        } else {
+            process.env.DATA_DIR = previousDirectory;
+        }
+        fs.rmSync(dataDirectory, { recursive: true, force: true });
+    }
+});

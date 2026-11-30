@@ -7,11 +7,11 @@
 **/certs
 **/db.json
 **/log.txt
-**/.disableEval
-
+**/data
 **/.classpath
 **/.dockerignore
 **/.env
+**/.env.*
 **/.git
 **/.gitignore
 **/.project
@@ -23,6 +23,8 @@
 **/.cache
 **/*.*proj.user
 **/*.dbmdl
+**/*.pem
+**/*.key
 **/*.jfm
 **/charts
 **/docker-compose*

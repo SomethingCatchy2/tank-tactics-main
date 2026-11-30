@@ -1,21 +1,25 @@
 import * as ws from "ws";
-import * as https from "http";
-import * as crypto from "crypto";
+import * as crypto from "node:crypto";
 import Game, { filterUpdatesForPlayer } from "./game.js";
 import { Coord } from "../lib/coord.js";
 import { saveDB } from "./db.js";
-import { getSessionUser, parseCookies } from "./cookies.js";
+import { getValidSession, parseCookies } from "./cookies.js";
+import { allowRateLimit } from "./rate_limit.js";
 
 const genUuid = () => crypto.randomUUID();
 
-let socks = {};
-let userSocks = {};
+const socks = new Map();
+const userSocks = new Map();
+const sessionSocks = new Map();
 
 /**
  * @param {ws.WebSocket} sock
  * @param {string} err 
  */
 function writeError(sock, err) {
+    if (sock.readyState !== ws.WebSocket.OPEN) {
+        return;
+    }
     sock.send(JSON.stringify({
         type: "error",
         msg: err.toString()
@@ -24,14 +28,24 @@ function writeError(sock, err) {
 
 function broadcast(msg) {
     const stringified = JSON.stringify(msg);
-    for (const id in socks) {
-        socks[id].send(stringified);
+    for (const sock of socks.values()) {
+        if (sock.sessionId && !getValidSession(sock.sessionId)) {
+            sock.close(4001, "Session expired");
+        } else if (sock.readyState === ws.WebSocket.OPEN) {
+            sock.send(stringified);
+        }
     }
 }
 
-function broadcastGameUpdates(updates) {
-    for (const id in socks) {
-        const sock = socks[id];
+export function broadcastGameUpdates(updates) {
+    for (const sock of socks.values()) {
+        if (sock.sessionId && !getValidSession(sock.sessionId)) {
+            sock.close(4001, "Session expired");
+            continue;
+        }
+        if (sock.readyState !== ws.WebSocket.OPEN) {
+            continue;
+        }
         const visibleUpdates = filterUpdatesForPlayer(updates, sock.user);
         if (visibleUpdates.length == 0) { continue; }
         sock.send(JSON.stringify({
@@ -43,9 +57,38 @@ function broadcastGameUpdates(updates) {
 
 function sendToPlayer(msg, usr) {
     const stringified = JSON.stringify(msg);
-    if (!userSocks[usr]) { return; }
-    for (const id of userSocks[usr]) {
-        socks[id].send(stringified);
+    for (const id of userSocks.get(usr) || []) {
+        const sock = socks.get(id);
+        if (sock?.sessionId && !getValidSession(sock.sessionId)) {
+            sock.close(4001, "Session expired");
+            continue;
+        }
+        if (sock?.readyState === ws.WebSocket.OPEN) {
+            sock.send(stringified);
+        }
+    }
+}
+
+export function closeSessionSockets(sessionId) {
+    for (const id of sessionSocks.get(sessionId) || []) {
+        socks.get(id)?.close(4001, "Session revoked");
+    }
+}
+
+export function broadcastPrivateUpdates(updates) {
+    for (const update of updates) {
+        sendToPlayer({ type: "updates", updates: [update] }, update.player);
+    }
+}
+
+export function broadcastGameEnded() {
+    broadcast({ type: "winner" });
+}
+
+export function resetGameSockets() {
+    broadcast({ type: "reset" });
+    for (const sock of socks.values()) {
+        sock.close(1000, "Game reset");
     }
 }
 
@@ -68,17 +111,21 @@ export function giveOutApAndBroadcastResults() {
 
 /**
  * @param {ws.WebSocket} sock
- * @param {https.IncomingMessage} req
+ * @param {import("node:http").IncomingMessage} req
  * @returns {void}
  */
 export function ws_handler(sock, req) {
     sock.uuid = genUuid();
-    socks[sock.uuid] = sock;
-    let cookies = parseCookies(req.headers.cookie);
-    sock.user = getSessionUser(cookies);
+    socks.set(sock.uuid, sock);
+    const cookies = parseCookies(req.headers.cookie);
+    const session = getValidSession(cookies.session);
+    sock.sessionId = session?.sessionId ?? null;
+    sock.user = session?.uname ?? null;
     if (sock.user) {
-        if (!userSocks[sock.user]) { userSocks[sock.user] = new Set(); }
-        userSocks[sock.user].add(sock.uuid);
+        if (!userSocks.has(sock.user)) { userSocks.set(sock.user, new Set()); }
+        userSocks.get(sock.user).add(sock.uuid);
+        if (!sessionSocks.has(sock.sessionId)) { sessionSocks.set(sock.sessionId, new Set()); }
+        sessionSocks.get(sock.sessionId).add(sock.uuid);
     }
 
     sock.send(JSON.stringify({
@@ -86,10 +133,26 @@ export function ws_handler(sock, req) {
         state: Game.instance.serialiseForClient(sock.user)
     }));
     sock.on("message", rawMsg => {
+        if (sock.sessionId && !getValidSession(sock.sessionId)) {
+            sock.close(4001, "Session expired");
+            return;
+        }
         if (!sock.user) { return writeError(sock, "spectators (not logged in users) can't do things."); }
 
         if (db.status == "post-game") { return writeError(sock, "The game has already ended."); }
-        const msg = JSON.parse(rawMsg);
+        if (!allowRateLimit(`ws:${sock.uuid}`, 60, 10_000)) {
+            sock.close(4008, "Too many actions");
+            return;
+        }
+        let msg;
+        try {
+            msg = JSON.parse(rawMsg.toString("utf8"));
+        } catch {
+            return writeError(sock, "Invalid JSON message.");
+        }
+        if (!msg || typeof msg !== "object" || Array.isArray(msg) || typeof msg.type !== "string") {
+            return writeError(sock, "Message must be a JSON object with a type.");
+        }
         let attempt = null;
         if (msg.type == "move") {
             if (!msg.coord || typeof msg.coord != "string" || !Coord.isCoord(msg.coord)) {
@@ -118,7 +181,7 @@ export function ws_handler(sock, req) {
             }
             attempt = Game.instance.tryUpgrade(sock.user, msg.amount);
         } else if (msg.type == "vote") {
-            if (!msg.hasOwnProperty("patient") || (typeof msg.patient != "string" && msg.patient !== null)) {
+            if (!Object.hasOwn(msg, "patient") || (typeof msg.patient != "string" && msg.patient !== null)) {
                 return writeError(sock, "ws message must include patient - username or null");
             }
             attempt = Game.instance.tryVote(sock.user, msg.patient);
@@ -149,8 +212,17 @@ export function ws_handler(sock, req) {
     });
     sock.on("close", () => {
         if (sock.user) {
-            userSocks[sock.user].delete(sock.uuid);
+            userSocks.get(sock.user)?.delete(sock.uuid);
+            if (userSocks.get(sock.user)?.size === 0) {
+                userSocks.delete(sock.user);
+            }
         }
-        delete socks[sock.uuid];
+        if (sock.sessionId) {
+            sessionSocks.get(sock.sessionId)?.delete(sock.uuid);
+            if (sessionSocks.get(sock.sessionId)?.size === 0) {
+                sessionSocks.delete(sock.sessionId);
+            }
+        }
+        socks.delete(sock.uuid);
     });
 }
