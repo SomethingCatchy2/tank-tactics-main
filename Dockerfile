@@ -1,14 +1,15 @@
 ARG NODE_VERSION=22
-
 FROM node:${NODE_VERSION}-alpine
 
-ENV NODE_ENV=production
-ENV HOST=0.0.0.0
-ENV PORT=8080
-ENV DATA_DIR=/data
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=8080 \
+    DATA_DIR=/data
 
 WORKDIR /app
-RUN corepack enable \
+
+RUN apk add --no-cache tzdata \
+    && corepack enable \
     && corepack prepare pnpm@9.15.9 --activate \
     && mkdir -p /data \
     && chown node:node /app /data
@@ -25,4 +26,4 @@ VOLUME ["/data"]
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD node -e "fetch('http://127.0.0.1:8080/api/getGameState').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
-CMD ["pnpm", "start"]
+CMD ["node", "server/main.js"]
