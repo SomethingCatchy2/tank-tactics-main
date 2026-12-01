@@ -118,11 +118,29 @@ test("HTTP auth, admin start, cookie, origin, eval removal, and socket revocatio
         });
         assert.equal(login.status, 204);
 
+        const loginAttempt = (uname, passwd) => fetch(`${origin}/api/login`, {
+            method: "POST",
+            headers: {
+                Origin: origin,
+                "Content-Type": "application/x-www-form-urlencoded"
+            },
+            body: new URLSearchParams({ uname, passwd })
+        });
+        for (let attempt = 0; attempt < 19; attempt++) {
+            assert.equal((await loginAttempt("alice", "wrong password")).status, 401);
+        }
+        assert.equal((await loginAttempt("alice", "wrong password")).status, 429);
+        assert.equal((await loginAttempt("bobby", "another correct horse battery")).status, 204);
+
         assert.equal((await fetch(`${origin}/api/startGame?password=${encodeURIComponent(adminPassword)}`)).status, 404);
         assert.equal((await fetch(`${origin}/api/evalJS`, { method: "POST" })).status, 404);
         assert.equal((await fetch(`${origin}/log`)).status, 404);
         assert.equal((await register("carol", "strong password for carol",
             "https://attacker.example.test")).status, 403);
+        for (let attempt = 0; attempt < 6; attempt++) {
+            assert.equal((await register("alice", "another sufficiently long password")).status, 400);
+        }
+        assert.equal((await register("alice", "another sufficiently long password")).status, 429);
 
         const adminLogin = await fetch(`${origin}/api/admin/login`, {
             method: "POST",

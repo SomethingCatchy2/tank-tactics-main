@@ -437,7 +437,7 @@ function adminReset(form) {
     };
 }
 
-function rateLimitKey(req, action) {
+function rateLimitKey(req, action, scope) {
     let address = req.socket.remoteAddress || "unknown";
     if (process.env.TRUST_PROXY === "true") {
         const forwardedAddress = req.headers["x-forwarded-for"]?.split(",").at(-1)?.trim();
@@ -445,20 +445,23 @@ function rateLimitKey(req, action) {
             address = forwardedAddress;
         }
     }
-    return `${action}:${address}`;
+    const scopedKey = typeof scope === "string" && scope.length > 0 && scope.length <= 100
+        ? `:${scope}`
+        : "";
+    return `${action}:${address}${scopedKey}`;
 }
 
-function applyRateLimit(req, action) {
+function applyRateLimit(req, action, scope) {
     const policy = action === "login"
-        ? { limit: 10, windowMs: 15 * 60 * 1000 }
+        ? { limit: 20, windowMs: 15 * 60 * 1000 }
         : action === "register"
-            ? { limit: 8, windowMs: 60 * 60 * 1000 }
+            ? { limit: 12, windowMs: 60 * 60 * 1000 }
             : action === "profileImage"
                 ? { limit: 10, windowMs: 15 * 60 * 1000 }
                 : action === "adminLogin"
                     ? { limit: 5, windowMs: 15 * 60 * 1000 }
                     : { limit: 5, windowMs: 15 * 60 * 1000 };
-    return allowRateLimit(rateLimitKey(req, action), policy.limit, policy.windowMs);
+    return allowRateLimit(rateLimitKey(req, action, scope), policy.limit, policy.windowMs);
 }
 
 /**
@@ -487,16 +490,19 @@ export default async function apiEndpoint(parsed, req, res) {
         } else if (endpoint === "list_users" && req.method === "GET") {
             result = listUsers();
         } else if (endpoint === "register" && req.method === "POST" && db.status === "registration") {
+            const form = parseFormBody(req);
             if (!applyRateLimit(req, "register")) {
-                result = { status: 429, data: "Too many registration attempts. Try again later." };
+                result = { status: 429, data: "Allllllright, I am not letting anymore people register for a few minutes. Come back later." };
             } else {
-                result = await register(parseFormBody(req), cookies);
+                result = await register(form, cookies);
             }
         } else if (endpoint === "login" && req.method === "POST") {
-            if (!applyRateLimit(req, "login")) {
-                result = { status: 429, data: "Too many login attempts. Try again later." };
+            const form = parseFormBody(req);
+            const uname = normalizeUsername(form?.uname);
+            if (!applyRateLimit(req, "login", uname)) {
+                result = { status: 429, data: "OKAY OAKY chill out. Look bud, you've got your user/password wrong like 50 times in a row. I ain't letting do anything for a couple minutes." };
             } else {
-                result = await login(parseFormBody(req), cookies);
+                result = await login(form, cookies);
             }
         } else if (endpoint === "logout" && req.method === "DELETE") {
             result = logout(cookies);
@@ -534,11 +540,11 @@ export default async function apiEndpoint(parsed, req, res) {
             const uname = getSessionUser(cookies);
             const body = parseJsonBody(req);
             if (!uname) {
-                result = { status: 401, data: "Sign in to upload a profile picture." };
+                result = { status: 401, data: "if you sign in, your can add a profile." };
             } else if (!body || typeof body.dataUrl !== "string") {
-                result = { status: 400, data: "Provide a PNG or JPEG profile picture." };
+                result = { status: 400, data: "I need a PNG or JPG. I can't read other files. (I'm british)" };
             } else if (!applyRateLimit(req, "profileImage")) {
-                result = { status: 429, data: "Too many profile picture updates. Try again later." };
+                result = { status: 429, data: "Chill out please. That's enough changes to your profile picture." };
             } else {
                 const version = saveProfileImage(uname, body.dataUrl);
                 broadcastChatRefresh(Object.keys(db.accounts));
@@ -570,7 +576,7 @@ export default async function apiEndpoint(parsed, req, res) {
                     data: JSON.stringify(getNextApGrantSchedule()),
                     contentType: "application/json; charset=utf-8"
                 }
-                : { status: 409, data: "A game is not currently in progress." };
+                : { status: 409, data: "the game isn't going yet." };
         } else if (endpoint === "chat/state" && req.method === "GET") {
             const uname = getSessionUser(cookies);
             result = uname
