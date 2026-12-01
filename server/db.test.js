@@ -51,7 +51,7 @@ test("invalid existing database files are preserved for recovery", () => {
     }
 });
 
-test("existing databases are initialized with an empty main chat", () => {
+test("existing chats are migrated to include main and jury rooms", () => {
     const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "tank-tactics-chat-migration-"));
     const previousDirectory = process.env.DATA_DIR;
     process.env.DATA_DIR = dataDirectory;
@@ -61,13 +61,30 @@ test("existing databases are initialized with an empty main chat", () => {
         sessions: {},
         gameState: null,
         lastGaveOutAP: null,
-        firstGaveOutAP: null
+        firstGaveOutAP: null,
+        chat: {
+            conversations: {
+                main: {
+                    id: "main",
+                    type: "main",
+                    name: "Main chat",
+                    members: [],
+                    createdAt: 1,
+                    updatedAt: 1
+                }
+            },
+            messages: { main: [] },
+            blocks: {},
+            restrictions: {}
+        }
     };
     fs.writeFileSync(path.join(dataDirectory, "db.json"), JSON.stringify(legacyDatabase), { mode: 0o600 });
     try {
         initDB();
         assert.equal(db.chat.conversations.main.id, "main");
         assert.deepEqual(db.chat.messages.main, []);
+        assert.equal(db.chat.conversations.jury.id, "jury");
+        assert.deepEqual(db.chat.messages.jury, []);
         assert.deepEqual(db.chat.blocks, {});
         assert.deepEqual(db.chat.restrictions, {});
     } finally {

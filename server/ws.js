@@ -10,7 +10,8 @@ import {
     ChatError,
     getChatRecipients,
     notifyChatUser,
-    postChatMessage
+    postChatMessage,
+    syncJuryChatMembers
 } from "./chat.js";
 
 const genUuid = () => crypto.randomUUID();
@@ -55,6 +56,10 @@ function broadcast(msg) {
 }
 
 export function broadcastGameUpdates(updates) {
+    if (updates.some(update => update.stat === "hp" && update.val <= 0) &&
+        syncJuryChatMembers()) {
+        broadcastChatRefresh(Object.keys(db.accounts));
+    }
     for (const sock of socks.values()) {
         if (sock.sessionId && !getValidSession(sock.sessionId)) {
             sock.close(4001, "Session expired");

@@ -32,7 +32,7 @@ async function _register() {
 
     let unameRegex = /^[\p{L}\p{M}\p{N} _.'’\-]+$/u;
     if ([...uname].length > 100 || !unameRegex.test(uname)) {
-        let errorMsg = "Username must be 1-100 characters and use letters, numbers, spaces, apostrophes, hyphens, periods or underscores.";
+        let errorMsg = "Name gotta be less than 100 characters. and we only permit letters, numbers, spaces, apostrophes, hyphens, periods, and underscores. if you have a complaint, bring it to our manager.";
         return modalError.innerText = errorMsg;
     }
 
@@ -104,11 +104,11 @@ function readFileAsDataUrl(file) {
             if (typeof reader.result === "string") {
                 resolve(reader.result);
             } else {
-                reject(new Error("The selected picture could not be read."));
+                reject(new Error("That picture won't due. I can't read it. it's uncomperhenable."));
             }
         }, { once: true });
         reader.addEventListener("error", () => {
-            reject(reader.error || new Error("The selected picture could not be read."));
+            reject(reader.error || new Error("I am illiterate, and that picture needed me to read. I am unable to read that picture."));
         }, { once: true });
         reader.readAsDataURL(file);
     });
@@ -136,7 +136,7 @@ function setupProfileImageControls() {
         if (file.size > MAX_PROFILE_IMAGE_BYTES) {
             input.value = "";
             saveButton.disabled = true;
-            setProfileImageStatus("Profile pictures must be 2 MB or smaller.", true);
+            setProfileImageStatus("OH MY 潜山市, that file is more than 2MB so I am physically unable to use it now.", true);
             return;
         }
 
@@ -160,7 +160,7 @@ function setupProfileImageControls() {
                 body: JSON.stringify({ dataUrl })
             });
             if (!response.ok) {
-                throw new Error(await response.text() || "The profile picture could not be saved.");
+                throw new Error(await response.text() || "I refuse to save this profile picture. Not sure why tho");
             }
             const { version } = await response.json();
             revokeProfileImagePreviewUrl();
@@ -184,7 +184,7 @@ function setupProfileImageControls() {
         try {
             const response = await fetch("/api/profile-image", { method: "DELETE" });
             if (!response.ok) {
-                throw new Error(await response.text() || "The profile picture could not be removed.");
+                throw new Error(await response.text() || "nah, I can't get rid of your profile picture. too tired right now.");
             }
             revokeProfileImagePreviewUrl();
             preview.removeAttribute("src");
@@ -203,7 +203,7 @@ function setupProfileImageControls() {
     fetch("/api/profile-image/state")
         .then(async response => {
             if (!response.ok) {
-                throw new Error(await response.text() || "The current profile picture could not be loaded.");
+                throw new Error(await response.text() || "I don't feel like loading your profile picture right now.");
             }
             return response.json();
         })
@@ -258,7 +258,7 @@ async function setupApCountdown() {
         }
         const { nextApAt, serverTime } = await response.json();
         if (!Number.isFinite(nextApAt) || !Number.isFinite(serverTime)) {
-            throw new Error("The server returned an invalid AP award time.");
+            throw new Error("The server returned an invalid AP award time. It should arrive at 7pm tho");
         }
 
         const loadedAt = performance.now();

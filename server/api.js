@@ -139,19 +139,19 @@ async function register(form, cookies) {
 
 async function login(form, cookies) {
     if (getSessionUser(cookies)) {
-        return { status: 400, data: "You have already logged in." };
+        return { status: 400, data: "You have already logged in. Not sure how you are seeing this error." };
     }
     const uname = normalizeUsername(form?.uname);
     const passwd = form?.passwd;
     if (!isValidCredentials({ uname, passwd })) {
-        return { status: 400, data: "Must provide a username and password in the request body." };
+        return { status: 400, data: "Must provide a username and password in the request body. You shouldn't be seeing this error..." };
     }
     const account = Object.hasOwn(db.accounts, uname) ? db.accounts[uname] : null;
     const verification = account
         ? await verifyPassword(passwd, account)
         : { valid: false, needsRehash: false };
     if (!verification.valid) {
-        return { status: 401, data: "Invalid username or password." };
+        return { status: 401, data: "yeeeahhh, either your password OR your username is wrong. I'm not telling which though." };
     }
 
     if (verification.needsRehash) {

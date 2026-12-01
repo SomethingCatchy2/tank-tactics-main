@@ -422,6 +422,154 @@ test("chat supports conversations, blocking, limits, and reversible admin restri
         assert.deepEqual(archivedGroup.members, []);
         const archivedGroupMessages = await (await adminRequest(`chat/messages?conversationId=${group.id}`)).json();
         assert.ok(archivedGroupMessages.messages.some(message => message.text === "Hello group."));
+
+    } finally {
+        for (const socket of sockets) {
+            socket.terminate();
+        }
+        if (child.exitCode === null) {
+            child.kill("SIGTERM");
+            await new Promise(resolve => {
+                const timeout = setTimeout(resolve, 3000);
+                child.once("exit", () => {
+                    clearTimeout(timeout);
+                    resolve();
+                });
+            });
+        }
+        fs.rmSync(dataDirectory, { recursive: true, force: true });
+    }
+});
+
+test("jury chat is only for the Jury", async () => {
+    const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "tank-tactics-jury-chat-"));
+    const port = await getFreePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const adminPassword = "P9$v2hQ7!xLm4rT8@cN6#bK3zW5&fJ1s";
+    const child = spawn(process.execPath, ["server/main.js"], {
+        cwd: process.cwd(),
+        env: {
+            ...process.env,
+            NODE_ENV: "test",
+            HOST: "127.0.0.1",
+            PORT: String(port),
+            DATA_DIR: dataDirectory,
+            PUBLIC_ORIGIN: origin,
+            COOKIE_SECURE: "true",
+            ADMIN_PASSWORD: adminPassword
+        },
+        stdio: ["ignore", "pipe", "pipe"]
+    });
+    const sockets = [];
+
+    try {
+        await waitForServer(child, `${origin}/api/getGameState`);
+        const register = async uname => {
+            const response = await fetch(`${origin}/api/register`, {
+                method: "POST",
+                headers: {
+                    Origin: origin,
+                    "Content-Type": "application/x-www-form-urlencoded"
+                },
+                body: new URLSearchParams({ uname, passwd: `${uname} password is sufficiently long` })
+            });
+            assert.equal(response.status, 204);
+            return response.headers.get("set-cookie").split(";")[0];
+        };
+        const cookies = {
+            alice: await register("alice"),
+            bobby: await register("bobby")
+        };
+        const adminLogin = await fetch(`${origin}/api/admin/login`, {
+            method: "POST",
+            headers: {
+                Origin: origin,
+                "Content-Type": "application/x-www-form-urlencoded"
+            },
+            body: new URLSearchParams({ password: adminPassword })
+        });
+        const adminCookie = adminLogin.headers.get("set-cookie").split(";")[0];
+        assert.equal(adminLogin.status, 200);
+        const adminRequest = (endpoint, values) => fetch(`${origin}/api/admin/${endpoint}`, {
+            method: values ? "POST" : "GET",
+            headers: {
+                ...(values ? {
+                    Origin: origin,
+                    "Content-Type": "application/x-www-form-urlencoded"
+                } : {}),
+                Cookie: adminCookie
+            },
+            ...(values ? { body: new URLSearchParams(values) } : {})
+        });
+        assert.equal((await adminRequest("start", {})).status, 201);
+
+        const socketFor = async uname => {
+            const socket = await openSocket(`${origin.replace("http", "ws")}/api/ws`, origin, cookies[uname]);
+            sockets.push(socket);
+            await nextSocketMessage(socket, message => message.type === "gameState");
+            return socket;
+        };
+        const aliceSocket = await socketFor("alice");
+        const bobbySocket = await socketFor("bobby");
+        const chatRequest = (uname, endpoint) => fetch(`${origin}/api/chat/${endpoint}`, {
+            headers: { Cookie: cookies[uname] }
+        });
+
+        const livingState = await (await chatRequest("bobby", "state")).json();
+        const lockedJury = livingState.conversations.find(conversation => conversation.id === "jury");
+        assert.deepEqual(lockedJury, {
+            id: "jury",
+            type: "jury",
+            name: "Jury chat",
+            members: [],
+            updatedAt: 0,
+            lastMessage: null,
+            locked: true
+        });
+        assert.equal((await fetch(
+            `${origin}/api/chat/messages?conversationId=jury`,
+            { headers: { Cookie: cookies.bobby } }
+        )).status, 403);
+
+        assert.equal((await adminRequest("kill", { player: "alice" })).status, 200);
+        const deadState = await (await chatRequest("alice", "state")).json();
+        const jury = deadState.conversations.find(conversation => conversation.id === "jury");
+        assert.ok(jury);
+        assert.equal(jury.locked, undefined);
+        assert.deepEqual(jury.members, ["alice"]);
+        assert.equal((await fetch(
+            `${origin}/api/chat/messages?conversationId=jury`,
+            { headers: { Cookie: cookies.alice } }
+        )).status, 200);
+
+        const deadJuryDelivery = nextSocketMessage(aliceSocket, message =>
+            message.type === "chatMessage" && message.message.conversationId === "jury");
+        const livingJuryDelivery = nextSocketMessage(bobbySocket, message =>
+            message.type === "chatMessage" && message.message.conversationId === "jury", 300);
+        aliceSocket.send(JSON.stringify({
+            type: "chatSend",
+            conversationId: "jury",
+            text: "This stays in the jury room."
+        }));
+        assert.equal((await deadJuryDelivery).message.text, "This stays in the jury room.");
+        await assert.rejects(livingJuryDelivery, /Timed out/);
+        const liveJuryError = nextSocketMessage(bobbySocket, message => message.type === "chatError");
+        bobbySocket.send(JSON.stringify({
+            type: "chatSend",
+            conversationId: "jury",
+            text: "Living players cannot send this."
+        }));
+        assert.match((await liveJuryError).message, /access/i);
+
+        const livingStateAfterMessage = await (await chatRequest("bobby", "state")).json();
+        const lockedJuryAfterMessage = livingStateAfterMessage.conversations
+            .find(conversation => conversation.id === "jury");
+        assert.equal(lockedJuryAfterMessage.lastMessage, null);
+        assert.deepEqual(lockedJuryAfterMessage.members, []);
+        assert.equal((await fetch(
+            `${origin}/api/chat/messages?conversationId=jury`,
+            { headers: { Cookie: cookies.bobby } }
+        )).status, 403);
     } finally {
         for (const socket of sockets) {
             socket.terminate();

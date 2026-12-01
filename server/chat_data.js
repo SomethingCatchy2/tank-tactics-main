@@ -9,9 +9,17 @@ export function createEmptyChatData() {
                 members: [],
                 createdAt,
                 updatedAt: createdAt
+            },
+            jury: {
+                id: "jury",
+                type: "jury",
+                name: "Jury chat",
+                members: [],
+                createdAt,
+                updatedAt: createdAt
             }
         },
-        messages: { main: [] },
+        messages: { main: [], jury: [] },
         blocks: {},
         restrictions: {}
     };
@@ -37,9 +45,19 @@ export function normalizeChatData(chat) {
         !Array.isArray(chat.messages.main)) {
         throw new Error("Database main chat data is invalid.");
     }
+    if (!Object.hasOwn(chat.conversations, "jury")) {
+        chat.conversations.jury = emptyChat.conversations.jury;
+        chat.messages.jury = [];
+    } else if (!isRecord(chat.conversations.jury) ||
+        chat.conversations.jury.id !== "jury" ||
+        chat.conversations.jury.type !== "jury" ||
+        !Array.isArray(chat.conversations.jury.members) ||
+        !Array.isArray(chat.messages.jury)) {
+        throw new Error("Database jury chat data is invalid.");
+    }
     for (const [id, conversation] of Object.entries(chat.conversations)) {
         if (!isRecord(conversation) || conversation.id !== id ||
-            !["main", "dm", "group"].includes(conversation.type) ||
+            !["main", "dm", "group", "jury"].includes(conversation.type) ||
             !Array.isArray(conversation.members) ||
             !Array.isArray(chat.messages[id])) {
             throw new Error("Database chat conversation data is invalid.");

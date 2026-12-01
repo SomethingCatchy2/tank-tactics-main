@@ -9,6 +9,7 @@ const conversationTitle = document.querySelector("#conversationTitle");
 const roomRestriction = document.querySelector("#roomRestriction");
 const leaveGroupButton = document.querySelector("#leaveGroupButton");
 const mainConversation = document.querySelector("#mainConversation");
+const juryConversation = document.querySelector("#juryConversation");
 const directConversations = document.querySelector("#directConversations");
 const groupConversations = document.querySelector("#groupConversations");
 const messagesList = document.querySelector("#messages");
@@ -190,6 +191,7 @@ function appendMessage(message) {
 
 async function loadMessages(before = null) {
     if (!selectedConversationId) { return; }
+    if (chatState.conversations.find(item => item.id === selectedConversationId)?.locked) { return; }
     if (historyLoading) {
         queuedHistoryReload = true;
         return;
@@ -259,6 +261,7 @@ async function loadMessages(before = null) {
 
 function renderConversationList() {
     mainConversation.replaceChildren();
+    juryConversation.replaceChildren();
     directConversations.replaceChildren();
     groupConversations.replaceChildren();
 
@@ -316,6 +319,8 @@ function renderConversationList() {
     for (const conversation of chatState.conversations) {
         if (conversation.type === "main") {
             mainConversation.append(makeConversationButton(conversation));
+        } else if (conversation.type === "jury") {
+            juryConversation.append(makeConversationButton(conversation));
         } else if (conversation.type === "group") {
             groupConversations.append(makeConversationButton(conversation));
         }
@@ -409,7 +414,11 @@ function renderPlayerControls() {
 }
 
 function updateComposer() {
+    const selectedConversation = chatState?.conversations.find(
+        conversation => conversation.id === selectedConversationId
+    );
     const disabled = !chatState || chatState.muted || !selectedConversationId ||
+        selectedConversation?.locked ||
         socket?.readyState !== WebSocket.OPEN;
     messageInput.disabled = disabled;
     sendButton.disabled = disabled;
@@ -419,7 +428,7 @@ function updateComposer() {
 
 function renderRestrictions() {
     roomRestriction.hidden = !chatState.muted;
-    roomRestriction.textContent = chatState.muted ? "Sending muted" : "";
+    roomRestriction.textContent = chatState.muted ? "you have lost your 1st amendment rights." : "";
     if (chatState.muted) {
         showStatus("You are muted from sending messages, but can still read chat.");
     } else {
@@ -466,8 +475,13 @@ async function selectConversation(conversationId) {
     loadOlderButton.hidden = true;
     displayedMessageIds = new Set();
     messagesList.replaceChildren();
+    emptyMessages.textContent = conversation.locked
+        ? "Don't worry about this for now. Jury isn't important for ya yet :D"
+        : "Gee, it sure is boring around here. rvJpiCjVrw0";
     updateEmptyState();
-    await loadMessages();
+    if (!conversation.locked) {
+        await loadMessages();
+    }
     updateComposer();
 }
 
@@ -576,7 +590,7 @@ document.querySelector("#dmForm").addEventListener("submit", async event => {
 leaveGroupButton.addEventListener("click", async () => {
     const conversation = chatState?.conversations.find(item => item.id === selectedConversationId);
     if (conversation?.type !== "group" ||
-        !window.confirm(`Leave "${conversation.name}"? You will no longer have access to its messages.`)) {
+        !window.confirm(`Leave "${conversation.name}"? Why?! You don't wanna be in "${conversation.name}"!?!?!?`)) {
         return;
     }
     leaveGroupButton.disabled = true;

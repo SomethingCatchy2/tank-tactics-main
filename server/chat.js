@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import { saveDB } from "./db.js";
+import Game from "./game.js";
 import { getProfileImageVersion } from "./profile_image.js";
 
 export const MAX_CHAT_MESSAGE_LENGTH = 8000;
@@ -14,6 +15,21 @@ export class ChatError extends Error {
 
 function chatData() {
     return db.chat;
+}
+
+export function syncJuryChatMembers() {
+    const conversation = chatData().conversations.jury;
+    const members = Object.values(Game.instance?.players || {})
+        .filter(player => player.hp <= 0)
+        .map(player => player.name);
+    if (members.length === conversation.members.length &&
+        members.every((member, index) => member === conversation.members[index])) {
+        return false;
+    }
+    conversation.members = members;
+    conversation.updatedAt = Date.now();
+    saveDB();
+    return true;
 }
 
 export function getChatRestrictions(uname) {
@@ -53,6 +69,10 @@ function canAccessConversation(uname, conversation) {
     if (conversation.type === "main") {
         return Object.hasOwn(db.accounts, uname);
     }
+    if (conversation.type === "jury") {
+        return conversation.members.includes(uname) &&
+            Game.instance?.players?.[uname]?.hp <= 0;
+    }
     if (!conversation.members.includes(uname)) {
         return false;
     }
@@ -60,6 +80,7 @@ function canAccessConversation(uname, conversation) {
 }
 
 function assertCanAccessConversation(uname, conversationId) {
+    syncJuryChatMembers();
     assertChatAccess(uname);
     const conversation = getConversation(conversationId);
     if (!canAccessConversation(uname, conversation)) {
@@ -79,6 +100,18 @@ function getConversationName(conversation, uname) {
 }
 
 function conversationSummary(conversation, uname) {
+    if (conversation.type === "jury" && uname !== null &&
+        !canAccessConversation(uname, conversation)) {
+        return {
+            id: conversation.id,
+            type: conversation.type,
+            name: conversation.name,
+            members: [],
+            updatedAt: 0,
+            lastMessage: null,
+            locked: true
+        };
+    }
     const messages = chatData().messages[conversation.id] || [];
     const lastMessage = messages.at(-1);
     return {
@@ -98,6 +131,7 @@ function conversationSummary(conversation, uname) {
 }
 
 export function getChatState(uname) {
+    syncJuryChatMembers();
     assertChatAccess(uname);
     const restrictions = getChatRestrictions(uname);
     const players = Object.keys(db.accounts)
@@ -110,7 +144,8 @@ export function getChatState(uname) {
             canMessage: !getChatRestrictions(player).accessRevoked && !isBlocked(uname, player)
         }));
     const conversations = Object.values(chatData().conversations)
-        .filter(conversation => canAccessConversation(uname, conversation))
+        .filter(conversation => conversation.type === "jury" ||
+            canAccessConversation(uname, conversation))
         .map(conversation => conversationSummary(conversation, uname))
         .sort((a, b) => a.type === "main" ? -1 : b.type === "main" ? 1 : b.updatedAt - a.updatedAt);
     return {
@@ -200,7 +235,7 @@ export function createGroupConversation(uname, name, memberNames) {
     }
     for (const member of memberNames) {
         if (getChatRestrictions(member).accessRevoked) {
-            throw new ChatError(403, "A selected player cannot use chat right now.");
+            throw new ChatError(403, "One of the people you picked... is banned from using chat. I won't tell who though hehe");
         }
         if (isBlocked(uname, member)) {
             throw new ChatError(403, "A block is active with one of the selected players.");
@@ -215,7 +250,7 @@ export function createGroupConversation(uname, name, memberNames) {
 export function leaveGroupConversation(uname, conversationId) {
     const conversation = assertCanAccessConversation(uname, conversationId);
     if (conversation.type !== "group") {
-        throw new ChatError(400, "Only group conversations can be left.");
+        throw new ChatError(400, "Are you trying to leave? Foolish, and impossible. (can't leave chats that aren't groups)");
     }
 
     conversation.members = conversation.members.filter(member => member !== uname);
@@ -277,18 +312,20 @@ export function removeChatUser(uname) {
             delete chatData().blocks[blocker];
         }
     }
+    const jury = chatData().conversations.jury;
+    jury.members = jury.members.filter(member => member !== uname);
 }
 
 export function postChatMessage(uname, conversationId, text) {
     const conversation = assertCanAccessConversation(uname, conversationId);
     if (getChatRestrictions(uname).muted) {
-        throw new ChatError(403, "You are muted from sending chat messages.");
+        throw new ChatError(403, "You have lost your first amendment rights in this chat. Sorry pall.");
     }
     if (typeof text !== "string" || text.trim().length === 0) {
         throw new ChatError(400, "Chat messages cannot be empty.");
     }
     if (text.length > MAX_CHAT_MESSAGE_LENGTH) {
-        throw new ChatError(413, `Messages are limited to ${MAX_CHAT_MESSAGE_LENGTH} characters.`);
+        throw new ChatError(413, `Chiillll out! ${MAX_CHAT_MESSAGE_LENGTH} characters is plenty! You don't need more than that.`);
     }
 
     const message = {
@@ -305,11 +342,13 @@ export function postChatMessage(uname, conversationId, text) {
 }
 
 export function getChatRecipients(conversationId) {
+    syncJuryChatMembers();
     const conversation = getConversation(conversationId);
     return conversation.type === "main" ? Object.keys(db.accounts) : [...conversation.members];
 }
 
 export function canReceiveChat(uname, conversationId) {
+    syncJuryChatMembers();
     const conversation = chatData().conversations[conversationId];
     return Boolean(
         conversation &&
