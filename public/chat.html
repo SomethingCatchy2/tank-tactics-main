@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Crayon</title>
+    <link rel="stylesheet" href="./css/main.css">
+    <link rel="stylesheet" href="./css/chat.css">
+    <script src="./js/api_util.js"></script>
+    <script defer src="./includes/nav.js"></script>
+    <script defer src="./js/includes.js"></script>
+    <script type="module" src="./js/chatPage.js"></script>
+</head>
+
+<body>
+    <main class="chat-page">
+        <p id="chatUnavailable" role="status" aria-live="polite" hidden></p>
+        <div id="chatShell" class="chat-shell" hidden>
+            <aside id="chatSidebar" class="chat-sidebar">
+                <header class="sidebar-header">
+                    <button id="chatMenuButton" class="icon-button" type="button"
+                        aria-label="Open chat menu" aria-expanded="false" aria-controls="chatMenu">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M3 6h18M3 12h18M3 18h18" />
+                        </svg>
+                    </button>
+                    <h1>Messages</h1>
+                    <button id="createChatButton" class="icon-button" type="button"
+                        aria-label="Create a direct or group chat" title="Create a direct or group chat"
+                        aria-expanded="false" aria-controls="createChatMenu">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M4 20h4l11-11a2.1 2.1 0 0 0-4-4L4 16v4Z" />
+                            <path d="m13.5 6.5 4 4" />
+                        </svg>
+                    </button>
+                </header>
+
+                <div id="chatMenu" class="chat-popover" hidden>
+                    <button id="openBlockedDialog" type="button">Manage blocked players</button>
+                    <p>Do not send personal information or anything you'd not want on the internet. I'm not that good at coding, so if this game gets hacked the messages will probably get leaked.</p>
+                </div>
+                <div id="createChatMenu" class="chat-popover create-chat-menu" hidden>
+                    <button id="openDmDialog" type="button">Start a direct chat</button>
+                    <button id="openGroupDialog" type="button">Create a group chat</button>
+                </div>
+
+                <nav id="conversationList" class="conversation-list" aria-label="Conversations">
+                    <section class="conversation-section pinned-section">
+                        <h2>Everyone</h2>
+                        <div id="mainConversation"></div>
+                    </section>
+                    <section class="conversation-section">
+                        <h2>Direct</h2>
+                        <div id="directConversations"></div>
+                    </section>
+                    <section class="conversation-section">
+                        <h2>Groups</h2>
+                        <div id="groupConversations"></div>
+                    </section>
+                </nav>
+                <p id="chatStatus" class="sr-only" role="status" aria-live="polite"></p>
+            </aside>
+
+            <section class="chat-room" aria-label="Selected conversation">
+                <div class="message-area">
+                    <button id="loadOlderButton" type="button" hidden>Load older messages</button>
+                    <p id="emptyMessages" class="empty-messages" hidden>No messages yet. Start the conversation.</p>
+                    <ol id="messages" aria-live="polite"></ol>
+                </div>
+                <header class="chat-room-header">
+                    <button id="mobileSidebarButton" class="icon-button mobile-sidebar-button" type="button"
+                        aria-label="Show conversations">
+                        <svg viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M3 6h18M3 12h18M3 18h18" />
+                        </svg>
+                    </button>
+                    <button id="leaveGroupButton" class="leave-group-button" type="button" hidden>Leave group</button>
+                    <div class="room-heading">
+                        <h2 id="conversationTitle">All the people</h2>
+                    </div>
+                    <span id="roomRestriction" class="room-restriction" hidden></span>
+                </header>
+                <form id="sendForm" class="composer">
+                    <label class="sr-only" for="messageInput">Message</label>
+                    <textarea id="messageInput" maxlength="8000" rows="3"
+                        placeholder="Write a message..." required></textarea>
+                    <div class="composer-footer">
+                        <span id="characterCount">0 / 8000</span>
+                        <button id="sendButton" class="send-button" type="submit" aria-label="Send message">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M3 11.5 21 3l-8.5 18-1.6-7.9L3 11.5Z" />
+                                <path d="m10.9 13.1 4.2-4.2" />
+                            </svg>
+                            <span>Send</span>
+                        </button>
+                    </div>
+                </form>
+            </section>
+        </div>
+
+        <dialog id="dmDialog" class="chat-dialog">
+            <form id="dmForm">
+                <header>
+                    <h2>Start a direct chat</h2>
+                    <button class="dialog-close" type="button" data-close-dialog aria-label="Close">×</button>
+                </header>
+                <label for="dmPlayer">Player</label>
+                <select id="dmPlayer" required></select>
+                <p id="dmError" class="dialog-error" role="status" hidden></p>
+                <footer>
+                    <button type="button" data-close-dialog>Cancel</button>
+                    <button type="submit">Open chat</button>
+                </footer>
+            </form>
+        </dialog>
+
+        <dialog id="groupDialog" class="chat-dialog">
+            <form id="groupForm">
+                <header>
+                    <h2>Create a group chat</h2>
+                    <button class="dialog-close" type="button" data-close-dialog aria-label="Close">×</button>
+                </header>
+                <label for="groupName">Group name</label>
+                <input id="groupName" name="name" maxlength="60" placeholder="Give your group a name" required>
+                <fieldset>
+                    <legend>Choose at least one other player</legend>
+                    <div id="groupPlayers" class="group-player-list"></div>
+                </fieldset>
+                <p id="groupError" class="dialog-error" role="status" hidden></p>
+                <footer>
+                    <button type="button" data-close-dialog>Cancel</button>
+                    <button type="submit">Create group</button>
+                </footer>
+            </form>
+        </dialog>
+
+        <dialog id="blockedDialog" class="chat-dialog">
+            <section>
+                <header>
+                    <h2>Blocked players</h2>
+                    <button class="dialog-close" type="button" data-close-dialog aria-label="Close">×</button>
+                </header>
+                <p>Blocking hides direct messages. Shared main and group chats remain visible.</p>
+                <ul id="blockedPlayers"></ul>
+            </section>
+        </dialog>
+
+        <div id="nameContextMenu" class="chat-popover name-context-menu" role="menu" hidden>
+            <button id="nameContextAction" type="button" role="menuitem">Block player</button>
+        </div>
+    </main>
+    <i class="incl" data-incl="nav"></i>
+</body>
+
+</html>

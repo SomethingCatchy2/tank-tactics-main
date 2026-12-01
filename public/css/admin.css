@@ -44,3 +44,57 @@ form label {
 .player form input {
     width: 5rem;
 }
+
+.chat-restrictions {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0.75rem 0;
+}
+
+.chat-restrictions label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.chat-restrictions input {
+    margin: 0;
+}
+
+#chatArchive {
+    margin-top: 2rem;
+}
+
+.chat-archive-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.chat-archive-controls select {
+    min-width: min(100%, 20rem);
+}
+
+#chatMessages {
+    display: grid;
+    gap: 0.5rem;
+    max-height: 60vh;
+    margin-top: 0.75rem;
+    overflow: auto;
+    padding: 0.75rem;
+    list-style: none;
+    border: 1px solid #777;
+}
+
+.admin-chat-message {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.admin-chat-message header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    font-weight: bold;
+}

@@ -5,6 +5,13 @@ import { Coord } from "../lib/coord.js";
 import { saveDB } from "./db.js";
 import { getValidSession, parseCookies } from "./cookies.js";
 import { allowRateLimit } from "./rate_limit.js";
+import {
+    canReceiveChat,
+    ChatError,
+    getChatRecipients,
+    notifyChatUser,
+    postChatMessage
+} from "./chat.js";
 
 const genUuid = () => crypto.randomUUID();
 
@@ -23,6 +30,16 @@ function writeError(sock, err) {
     sock.send(JSON.stringify({
         type: "error",
         msg: err.toString()
+    }));
+}
+
+function writeChatError(sock, error) {
+    if (sock.readyState !== ws.WebSocket.OPEN) {
+        return;
+    }
+    sock.send(JSON.stringify({
+        type: "chatError",
+        message: error.message
     }));
 }
 
@@ -67,6 +84,28 @@ function sendToPlayer(msg, usr) {
             sock.send(stringified);
         }
     }
+}
+
+export function broadcastChatMessage(message) {
+    for (const recipient of getChatRecipients(message.conversationId)) {
+        if (canReceiveChat(recipient, message.conversationId)) {
+            sendToPlayer({ type: "chatMessage", message }, recipient);
+        }
+    }
+}
+
+export function broadcastChatRefresh(usernames) {
+    for (const uname of new Set(usernames)) {
+        sendToPlayer({ type: "chatRefresh" }, uname);
+    }
+}
+
+export function broadcastProfileImageUpdate(uname, version) {
+    broadcast({ type: "profileImage", player: uname, version });
+}
+
+export function broadcastChatUserAccess(uname) {
+    sendToPlayer(notifyChatUser(uname), uname);
 }
 
 export function closeSessionSockets(sessionId) {
@@ -139,7 +178,6 @@ export function ws_handler(sock, req) {
         }
         if (!sock.user) { return writeError(sock, "spectators (not logged in users) can't do things."); }
 
-        if (db.status == "post-game") { return writeError(sock, "The game has already ended."); }
         if (!allowRateLimit(`ws:${sock.uuid}`, 60, 10_000)) {
             sock.close(4008, "Too many actions");
             return;
@@ -153,6 +191,23 @@ export function ws_handler(sock, req) {
         if (!msg || typeof msg !== "object" || Array.isArray(msg) || typeof msg.type !== "string") {
             return writeError(sock, "Message must be a JSON object with a type.");
         }
+        if (msg.type === "chatSend") {
+            if (!allowRateLimit(`chat:${sock.user}`, 120, 60_000)) {
+                return writeChatError(sock, new ChatError(429, "You are sending chat messages too quickly."));
+            }
+            try {
+                const message = postChatMessage(sock.user, msg.conversationId, msg.text);
+                broadcastChatMessage(message);
+            } catch (error) {
+                if (error instanceof ChatError) {
+                    return writeChatError(sock, error);
+                }
+                console.error("Chat message could not be saved:", error.message);
+                return writeChatError(sock, new Error("The message could not be sent."));
+            }
+            return;
+        }
+        if (db.status == "post-game") { return writeError(sock, "The game has already ended."); }
         let attempt = null;
         if (msg.type == "move") {
             if (!msg.coord || typeof msg.coord != "string" || !Coord.isCoord(msg.coord)) {

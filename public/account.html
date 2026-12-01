@@ -7,6 +7,7 @@
     <title>Account</title>
     <link rel="stylesheet" href="./css/main.css">
     <link rel="stylesheet" href="./css/modal.css">
+    <link rel="stylesheet" href="./css/account.css">
     <script src="./js/api_util.js"></script>
     <script src="./js/modals.js"></script>
     <script src="./js/accountPage.js"></script>
@@ -60,13 +61,27 @@
                 <span class="apCountdownValue" aria-hidden="true"></span>
             </p>
             <span><span id="userIcon">You is: </span><span class="username">USERNAME</span></span>
+
             
+
             <div style="text-align: center;">
                 <hr>
                 <button id="logOutButton">Log out</button>
                 <br>
                 <button class="onlyRegistration" id="unregisterButton">Unregister</button>
             </div>
+            <section class="profile-image-settings" aria-labelledby="profileImageHeading">
+                <h3 id="profileImageHeading">Do ya wanna profile pictur?</h3>
+                <img id="profileImagePreview" alt="Your profile picture" hidden>
+                <p>your can picture pick if you want (100% RECOMENEDNED). It appears beside your chat messages and on the game map. Must smaler than 2 MEGA bites.</p>
+                <label for="profileImageInput">Choose a picture</label>
+                <input id="profileImageInput" type="file" accept="image/png,image/jpeg">
+                <div class="profile-image-actions">
+                    <button id="saveProfileImageButton" type="button" disabled>Save picture</button>
+                    <button id="removeProfileImageButton" type="button" hidden>Remove picture</button>
+                </div>
+                <p id="profileImageStatus" role="status" aria-live="polite"></p>
+            </section>
         </template>
     </main>
     <!-- NAVIGATION BAR -->
@@ -75,7 +90,7 @@
         <div class="modal">
             <h2>Log In</h2>
             <form onsubmit="return false;"> <!-- stackoverflow -->
-                <label>Username: </label><input class="uname"><br>
+                <label>Username: </label><input class="uname" maxlength="100" autocomplete="username"><br>
                 <label>Password: </label><input type="password" class="passwd"><br>
                 <br>
                 <button id="modalLogInButton">Log In</button>
@@ -90,7 +105,7 @@
         <div class="modal">
             <h2>Register</h2>
             <form onsubmit="return false;"> <!-- stackoverflow -->
-                <label>Username: </label><input class="uname"><br>
+                <label>Username: </label><input class="uname" maxlength="100" autocomplete="username"><br>
                 <label>Password: </label><input type="password" class="passwd"><br>
                 <br>
                 <button id="modalRegisterButton">Register</button>

@@ -1,5 +1,6 @@
 async function _login() {
-    let uname = document.querySelector("div.modalBkg.active input.uname").value;
+    let uname = document.querySelector("div.modalBkg.active input.uname").value
+        .normalize("NFC").trim().replace(/\s+/gu, " ");
     let passwd = document.querySelector("div.modalBkg.active input.passwd").value;
 
     if (!uname || !passwd) {
@@ -20,7 +21,8 @@ async function _login() {
 async function _register() {
     let modalError = getActiveModalBkg().querySelector("p.modalError");
 
-    let uname = document.querySelector("div.modalBkg.active input.uname").value;
+    let uname = document.querySelector("div.modalBkg.active input.uname").value
+        .normalize("NFC").trim().replace(/\s+/gu, " ");
     let passwd = document.querySelector("div.modalBkg.active input.passwd").value;
 
     if (!uname || !passwd) {
@@ -28,9 +30,9 @@ async function _register() {
         return;
     }
 
-    let unameRegex = /^[\w-_]{4,20}$/;
-    if (!unameRegex.test(uname)) {
-        let errorMsg = "Username must be between 4 and 20 characters must consist of english letters, numbers, \'-\' or \'_\'.";
+    let unameRegex = /^[\p{L}\p{M}\p{N} _.'’\-]+$/u;
+    if ([...uname].length > 100 || !unameRegex.test(uname)) {
+        let errorMsg = "Username must be 1-100 characters and use letters, numbers, spaces, apostrophes, hyphens, periods or underscores.";
         return modalError.innerText = errorMsg;
     }
 
@@ -71,6 +73,147 @@ function setupListeners() {
 
     document.querySelector("button#modalRegisterButton")?.addEventListener("click", _register);
     document.querySelector("button#unregisterButton")?.addEventListener("click", _unregister);
+    setupProfileImageControls();
+}
+
+const MAX_PROFILE_IMAGE_BYTES = 2 * 1024 * 1024;
+let profileImagePreviewUrl = null;
+
+function profileImageUrl(username, version) {
+    return `/api/profile-image?${new URLSearchParams({ player: username, v: version })}`;
+}
+
+function setProfileImageStatus(message, isError = false) {
+    const status = document.querySelector("#profileImageStatus");
+    if (!status) { return; }
+    status.textContent = message;
+    status.dataset.error = String(isError);
+}
+
+function revokeProfileImagePreviewUrl() {
+    if (profileImagePreviewUrl) {
+        URL.revokeObjectURL(profileImagePreviewUrl);
+        profileImagePreviewUrl = null;
+    }
+}
+
+function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.addEventListener("load", () => {
+            if (typeof reader.result === "string") {
+                resolve(reader.result);
+            } else {
+                reject(new Error("The selected picture could not be read."));
+            }
+        }, { once: true });
+        reader.addEventListener("error", () => {
+            reject(reader.error || new Error("The selected picture could not be read."));
+        }, { once: true });
+        reader.readAsDataURL(file);
+    });
+}
+
+function setupProfileImageControls() {
+    const input = document.querySelector("#profileImageInput");
+    if (!input) { return; }
+
+    const preview = document.querySelector("#profileImagePreview");
+    const saveButton = document.querySelector("#saveProfileImageButton");
+    const removeButton = document.querySelector("#removeProfileImageButton");
+
+    input.addEventListener("change", () => {
+        revokeProfileImagePreviewUrl();
+        const file = input.files?.[0];
+        saveButton.disabled = !file;
+        if (!file) { return; }
+        if (!["image/png", "image/jpeg"].includes(file.type)) {
+            input.value = "";
+            saveButton.disabled = true;
+            setProfileImageStatus("Choose a PNG or JPEG picture.", true);
+            return;
+        }
+        if (file.size > MAX_PROFILE_IMAGE_BYTES) {
+            input.value = "";
+            saveButton.disabled = true;
+            setProfileImageStatus("Profile pictures must be 2 MB or smaller.", true);
+            return;
+        }
+
+        profileImagePreviewUrl = URL.createObjectURL(file);
+        preview.src = profileImagePreviewUrl;
+        preview.hidden = false;
+        setProfileImageStatus("Preview selected picture, then save it.");
+    });
+
+    saveButton.addEventListener("click", async () => {
+        const file = input.files?.[0];
+        if (!file) { return; }
+        saveButton.disabled = true;
+        removeButton.disabled = true;
+        setProfileImageStatus("Saving profile picture...");
+        try {
+            const dataUrl = await readFileAsDataUrl(file);
+            const response = await fetch("/api/profile-image", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ dataUrl })
+            });
+            if (!response.ok) {
+                throw new Error(await response.text() || "The profile picture could not be saved.");
+            }
+            const { version } = await response.json();
+            revokeProfileImagePreviewUrl();
+            preview.src = profileImageUrl(loggedInUname, version);
+            preview.hidden = false;
+            removeButton.hidden = false;
+            input.value = "";
+            setProfileImageStatus("Profile picture saved.");
+        } catch (error) {
+            setProfileImageStatus(error.message, true);
+        } finally {
+            saveButton.disabled = !input.files?.length;
+            removeButton.disabled = false;
+        }
+    });
+
+    removeButton.addEventListener("click", async () => {
+        removeButton.disabled = true;
+        saveButton.disabled = true;
+        setProfileImageStatus("Removing profile picture...");
+        try {
+            const response = await fetch("/api/profile-image", { method: "DELETE" });
+            if (!response.ok) {
+                throw new Error(await response.text() || "The profile picture could not be removed.");
+            }
+            revokeProfileImagePreviewUrl();
+            preview.removeAttribute("src");
+            preview.hidden = true;
+            removeButton.hidden = true;
+            input.value = "";
+            setProfileImageStatus("Profile picture removed.");
+        } catch (error) {
+            setProfileImageStatus(error.message, true);
+        } finally {
+            saveButton.disabled = !input.files?.length;
+            removeButton.disabled = removeButton.hidden;
+        }
+    });
+
+    fetch("/api/profile-image/state")
+        .then(async response => {
+            if (!response.ok) {
+                throw new Error(await response.text() || "The current profile picture could not be loaded.");
+            }
+            return response.json();
+        })
+        .then(({ version }) => {
+            if (!version) { return; }
+            preview.src = profileImageUrl(loggedInUname, version);
+            preview.hidden = false;
+            removeButton.hidden = false;
+        })
+        .catch(error => setProfileImageStatus(error.message, true));
 }
 
 function randomDarkColor() {

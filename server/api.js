@@ -9,12 +9,38 @@ import {
     broadcastGameEnded,
     broadcastGameUpdates,
     broadcastPrivateUpdates,
+    broadcastChatRefresh,
+    broadcastProfileImageUpdate,
+    broadcastChatUserAccess,
     closeSessionSockets,
     resetGameSockets
 } from "./ws.js";
 import { Coord } from "../lib/coord.js";
 import Game from "./game.js";
 import { beginApGivingInterval, getNextApGrantSchedule, stopApGivingInterval } from "./main.js";
+import {
+    ChatError,
+    createDirectConversation,
+    createGroupConversation,
+    getAdminChatConversations,
+    getAdminChatMessages,
+    getChatMessages,
+    getChatRestrictions,
+    getChatState,
+    leaveGroupConversation,
+    removeChatUser,
+    setChatBlock,
+    setChatRestrictions
+} from "./chat.js";
+import { createEmptyChatData } from "./chat_data.js";
+import {
+    ProfileImageError,
+    getProfileImageVersion,
+    readProfileImage,
+    removeAllProfileImages,
+    removeProfileImage,
+    saveProfileImage
+} from "./profile_image.js";
 
 const COOKIE_EXPIRY = 2 * 24 * 60 * 60 * 1000;
 const ADMIN_SESSION_EXPIRY = 4 * 60 * 60 * 1000;
@@ -56,22 +82,47 @@ function parseFormBody(req) {
     return querystring.parse(req.body);
 }
 
+function parseJsonBody(req) {
+    if (!req.body || req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
+        return null;
+    }
+    try {
+        return JSON.parse(req.body);
+    } catch {
+        return null;
+    }
+}
+
+function normalizeUsername(username) {
+    return typeof username === "string"
+        ? username.normalize("NFC").trim().replace(/\s+/gu, " ")
+        : username;
+}
+
+function isValidUsername(username) {
+    return typeof username === "string" &&
+        Array.from(username).length <= 100 &&
+        /^[\p{L}\p{M}\p{N} _.'’\-]+$/u.test(username) &&
+        !RESERVED_USERNAMES.has(username);
+}
+
 function isValidCredentials(form) {
     return form && typeof form.uname === "string" &&
         typeof form.passwd === "string" &&
-        form.uname.length > 0 && form.passwd.length > 0 &&
-        form.uname.length <= 20 && form.passwd.length <= 1024;
+        Array.from(form.uname).length > 0 && Array.from(form.uname).length <= 100 &&
+        form.passwd.length > 0 && form.passwd.length <= 1024;
 }
 
 async function register(form, cookies) {
     if (getSessionUser(cookies)) {
         return { status: 400, data: "You can't register when you're logged in." };
     }
-    if (!isValidCredentials(form)) {
+    const uname = normalizeUsername(form?.uname);
+    const passwd = form?.passwd;
+    if (!isValidCredentials({ uname, passwd })) {
         return { status: 400, data: "Must provide a username and password in the request body." };
     }
-    const { uname, passwd } = form;
-    if (!/^[A-Za-z0-9_-]{4,20}$/.test(uname) || RESERVED_USERNAMES.has(uname)) {
+    if (!isValidUsername(uname)) {
         return { status: 400, data: "Username doesn't match requirements." };
     }
     if (Object.hasOwn(db.accounts, uname)) {
@@ -90,19 +141,21 @@ async function login(form, cookies) {
     if (getSessionUser(cookies)) {
         return { status: 400, data: "You have already logged in." };
     }
-    if (!isValidCredentials(form)) {
+    const uname = normalizeUsername(form?.uname);
+    const passwd = form?.passwd;
+    if (!isValidCredentials({ uname, passwd })) {
         return { status: 400, data: "Must provide a username and password in the request body." };
     }
-    const account = Object.hasOwn(db.accounts, form.uname) ? db.accounts[form.uname] : null;
+    const account = Object.hasOwn(db.accounts, uname) ? db.accounts[uname] : null;
     const verification = account
-        ? await verifyPassword(form.passwd, account)
+        ? await verifyPassword(passwd, account)
         : { valid: false, needsRehash: false };
     if (!verification.valid) {
         return { status: 401, data: "Invalid username or password." };
     }
 
     if (verification.needsRehash) {
-        Object.assign(account, await createPasswordRecord(form.passwd));
+        Object.assign(account, await createPasswordRecord(passwd));
         saveDB();
     }
     return createSession(account.uname);
@@ -134,7 +187,9 @@ function unregister(cookies) {
             delete db.sessions[sessionId];
         }
     }
+    removeProfileImage(uname);
     delete db.accounts[uname];
+    removeChatUser(uname);
     saveDB();
     return { status: 200, data: "Unregistered.", setCookies: [clearSessionCookie()] };
 }
@@ -208,19 +263,65 @@ function adminLogin(form) {
 
 function adminState() {
     const players = db.status === "registration"
-        ? Object.keys(db.accounts).map(name => ({ name }))
+        ? Object.keys(db.accounts).map(name => ({
+            name,
+            ...getChatRestrictions(name)
+        }))
         : Object.values(Game.instance?.players || {}).map(player => ({
             name: player.name,
             hp: player.hp,
             ap: player.ap,
             range: player.range,
-            pos: player.pos
+            pos: player.pos,
+            ...getChatRestrictions(player.name)
         }));
     return adminJson(200, "Current game state.", {
         status: db.status,
         dim: Game.instance?.dim ?? null,
         players
     });
+}
+
+function chatResult(action) {
+    try {
+        return {
+            status: 200,
+            data: JSON.stringify(action()),
+            contentType: "application/json; charset=utf-8"
+        };
+    } catch (error) {
+        if (error instanceof ChatError) {
+            return { status: error.status, data: error.message };
+        }
+        throw error;
+    }
+}
+
+function playerChatResult(action) {
+    if (db.status === "registration") {
+        return { status: 409, data: "Chat is available after the game starts." };
+    }
+    return chatResult(action);
+}
+
+function adminChatRestrictions(form) {
+    try {
+        if (!["true", "false"].includes(form?.muted) ||
+            !["true", "false"].includes(form?.accessRevoked)) {
+            throw new ChatError(400, "Provide valid chat restriction settings.");
+        }
+        const restrictions = setChatRestrictions(form?.player, {
+            muted: form?.muted === "true",
+            accessRevoked: form?.accessRevoked === "true"
+        });
+        broadcastChatUserAccess(form.player);
+        return adminJson(200, `Updated chat access for ${form.player}.`, restrictions);
+    } catch (error) {
+        if (error instanceof ChatError) {
+            return adminJson(error.status, error.message);
+        }
+        throw error;
+    }
 }
 
 function adminStart() {
@@ -304,7 +405,9 @@ function adminRemovePlayer(form) {
             delete db.sessions[sessionId];
         }
     }
+    removeProfileImage(player);
     delete db.accounts[player];
+    removeChatUser(player);
     saveDB();
     return adminJson(200, `Removed the ${player} account.`);
 }
@@ -315,6 +418,7 @@ function adminReset(form) {
     }
     saveDB();
     backupDB();
+    removeAllProfileImages();
     stopApGivingInterval();
     resetGameSockets();
     db.status = "registration";
@@ -323,6 +427,7 @@ function adminReset(form) {
     db.gameState = null;
     db.firstGaveOutAP = null;
     db.lastGaveOutAP = null;
+    db.chat = createEmptyChatData();
     Game.instance = null;
     adminSessions.clear();
     saveDB();
@@ -348,9 +453,11 @@ function applyRateLimit(req, action) {
         ? { limit: 10, windowMs: 15 * 60 * 1000 }
         : action === "register"
             ? { limit: 8, windowMs: 60 * 60 * 1000 }
-            : action === "adminLogin"
-                ? { limit: 5, windowMs: 15 * 60 * 1000 }
-            : { limit: 5, windowMs: 15 * 60 * 1000 };
+            : action === "profileImage"
+                ? { limit: 10, windowMs: 15 * 60 * 1000 }
+                : action === "adminLogin"
+                    ? { limit: 5, windowMs: 15 * 60 * 1000 }
+                    : { limit: 5, windowMs: 15 * 60 * 1000 };
     return allowRateLimit(rateLimitKey(req, action), policy.limit, policy.windowMs);
 }
 
@@ -395,6 +502,63 @@ export default async function apiEndpoint(parsed, req, res) {
             result = logout(cookies);
         } else if (endpoint === "whoami" && req.method === "GET") {
             result = whoami(cookies);
+        } else if (endpoint === "profile-image/state" && req.method === "GET") {
+            const uname = getSessionUser(cookies);
+            result = uname
+                ? {
+                    status: 200,
+                    data: JSON.stringify({ version: getProfileImageVersion(uname) }),
+                    contentType: "application/json; charset=utf-8"
+                }
+                : { status: 401, data: "Sign in to manage your profile picture." };
+        } else if (endpoint === "profile-image" && req.method === "GET") {
+            const uname = getSessionUser(cookies);
+            const params = new URLSearchParams(parsed.query || "");
+            const player = params.get("player");
+            if (!uname) {
+                result = { status: 401, data: "Sign in to view profile pictures." };
+            } else if (typeof player !== "string" || !Object.hasOwn(db.accounts, player)) {
+                result = { status: 404, data: "Profile picture not found." };
+            } else {
+                const image = readProfileImage(player, params.get("v"));
+                result = image
+                    ? {
+                        status: 200,
+                        data: image.data,
+                        contentType: image.contentType,
+                        cacheControl: "private, max-age=3600, immutable"
+                    }
+                    : { status: 404, data: "Profile picture not found." };
+            }
+        } else if (endpoint === "profile-image" && req.method === "PUT") {
+            const uname = getSessionUser(cookies);
+            const body = parseJsonBody(req);
+            if (!uname) {
+                result = { status: 401, data: "Sign in to upload a profile picture." };
+            } else if (!body || typeof body.dataUrl !== "string") {
+                result = { status: 400, data: "Provide a PNG or JPEG profile picture." };
+            } else if (!applyRateLimit(req, "profileImage")) {
+                result = { status: 429, data: "Too many profile picture updates. Try again later." };
+            } else {
+                const version = saveProfileImage(uname, body.dataUrl);
+                broadcastChatRefresh(Object.keys(db.accounts));
+                broadcastProfileImageUpdate(uname, version);
+                result = {
+                    status: 200,
+                    data: JSON.stringify({ version }),
+                    contentType: "application/json; charset=utf-8"
+                };
+            }
+        } else if (endpoint === "profile-image" && req.method === "DELETE") {
+            const uname = getSessionUser(cookies);
+            if (!uname) {
+                result = { status: 401, data: "Sign in to remove your profile picture." };
+            } else {
+                removeProfileImage(uname);
+                broadcastChatRefresh(Object.keys(db.accounts));
+                broadcastProfileImageUpdate(uname, null);
+                result = { status: 200, data: "Profile picture removed." };
+            }
         } else if (endpoint === "unregister" && req.method === "DELETE" && db.status === "registration") {
             result = unregister(cookies);
         } else if (endpoint === "getGameState" && req.method === "GET") {
@@ -407,6 +571,72 @@ export default async function apiEndpoint(parsed, req, res) {
                     contentType: "application/json; charset=utf-8"
                 }
                 : { status: 409, data: "A game is not currently in progress." };
+        } else if (endpoint === "chat/state" && req.method === "GET") {
+            const uname = getSessionUser(cookies);
+            result = uname
+                ? playerChatResult(() => getChatState(uname))
+                : { status: 401, data: "Sign in to use chat." };
+        } else if (endpoint === "chat/messages" && req.method === "GET") {
+            const uname = getSessionUser(cookies);
+            const params = new URLSearchParams(parsed.query || "");
+            result = uname
+                ? playerChatResult(() => getChatMessages(
+                    uname,
+                    params.get("conversationId"),
+                    params.get("before")
+                ))
+                : { status: 401, data: "Sign in to use chat." };
+        } else if (endpoint === "chat/dm" && req.method === "POST") {
+            const uname = getSessionUser(cookies);
+            const form = parseFormBody(req);
+            result = uname
+                ? playerChatResult(() => {
+                    const conversation = createDirectConversation(uname, form?.target);
+                    broadcastChatRefresh(conversation.members);
+                    return conversation;
+                })
+                : { status: 401, data: "Sign in to use chat." };
+        } else if (endpoint === "chat/group" && req.method === "POST") {
+            const uname = getSessionUser(cookies);
+            const form = parseFormBody(req);
+            result = uname
+                ? playerChatResult(() => {
+                    let members;
+                    try {
+                        members = JSON.parse(form?.members || "");
+                    } catch {
+                        throw new ChatError(400, "Choose valid group members.");
+                    }
+                    const conversation = createGroupConversation(uname, form?.name, members);
+                    broadcastChatRefresh(conversation.members);
+                    return conversation;
+                })
+                : { status: 401, data: "Sign in to use chat." };
+        } else if (endpoint === "chat/leave" && req.method === "POST") {
+            const uname = getSessionUser(cookies);
+            const form = parseFormBody(req);
+            result = uname
+                ? playerChatResult(() => {
+                    const conversation = leaveGroupConversation(uname, form?.conversationId);
+                    broadcastChatRefresh([...conversation.members, uname]);
+                    return conversation;
+                })
+                : { status: 401, data: "Sign in to use chat." };
+        } else if (endpoint === "chat/block" && req.method === "POST") {
+            const uname = getSessionUser(cookies);
+            const form = parseFormBody(req);
+            result = uname
+                ? playerChatResult(() => {
+                    const blocked = form?.blocked === "true"
+                        ? true
+                        : form?.blocked === "false"
+                            ? false
+                            : null;
+                    const blockedUsers = setChatBlock(uname, form?.target, blocked);
+                    broadcastChatRefresh([uname, form.target]);
+                    return { blockedUsers };
+                })
+                : { status: 401, data: "Sign in to use chat." };
         } else if (endpoint === "admin/session" && req.method === "GET") {
             result = adminJson(200, "Session status.", { authenticated: Boolean(adminSession(cookies)) });
         } else if (endpoint === "admin/login" && req.method === "POST") {
@@ -420,6 +650,24 @@ export default async function apiEndpoint(parsed, req, res) {
                 result = adminJson(401, "Administrator sign-in required.");
             } else {
                 result = adminState();
+            }
+        } else if (endpoint === "admin/chat-restrictions" && req.method === "POST") {
+            result = adminChatRestrictions(parseFormBody(req));
+        } else if (endpoint === "admin/chat/conversations" && req.method === "GET") {
+            result = adminSession(cookies)
+                ? adminJson(200, "Chat conversations.", {
+                    conversations: getAdminChatConversations()
+                })
+                : adminJson(401, "Administrator sign-in required.");
+        } else if (endpoint === "admin/chat/messages" && req.method === "GET") {
+            if (!adminSession(cookies)) {
+                result = adminJson(401, "Administrator sign-in required.");
+            } else {
+                const params = new URLSearchParams(parsed.query || "");
+                result = chatResult(() => getAdminChatMessages(
+                    params.get("conversationId"),
+                    params.get("before")
+                ));
             }
         } else if (endpoint === "admin/logout" && req.method === "POST") {
             adminSessions.delete(cookies.admin_session);
@@ -449,11 +697,15 @@ export default async function apiEndpoint(parsed, req, res) {
             result = { status: 404, data: "Error 404: Not found." };
         }
     } catch (error) {
-        console.error("API operation failed:", error.message);
-        result = { status: 500, data: "The request could not be completed." };
+        if (error instanceof ProfileImageError) {
+            result = { status: error.status, data: error.message };
+        } else {
+            console.error("API operation failed:", error.message);
+            result = { status: 500, data: "The request could not be completed." };
+        }
     }
 
-    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Cache-Control", result.cacheControl || "no-store");
     if (result.setCookies) {
         res.setHeader("Set-Cookie", result.setCookies);
     }

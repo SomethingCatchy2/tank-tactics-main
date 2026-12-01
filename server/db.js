@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as crypto from "node:crypto";
 import Game from "./game.js";
+import { createEmptyChatData, normalizeChatData } from "./chat_data.js";
 import { getDataDirectory, getDataPath } from "./data_paths.js";
 
 function ensurePrivateDirectory() {
@@ -38,7 +39,8 @@ export function initDB() {
             sessions: {}, /// stored in cookies
             gameState: null,
             lastGaveOutAP: null,
-            firstGaveOutAP: null
+            firstGaveOutAP: null,
+            chat: createEmptyChatData()
         };
         writeAtomically(dbPath, JSON.stringify(initialDb));
     }
@@ -54,6 +56,7 @@ export function initDB() {
         !["registration", "in-game", "post-game"].includes(db.status)) {
         throw new Error(`${dbPath} is missing required database fields.`);
     }
+    db.chat = normalizeChatData(db.chat);
 }
 
 function writeAtomically(filePath, contents) {

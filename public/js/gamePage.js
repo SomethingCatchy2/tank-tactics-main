@@ -15,8 +15,8 @@ const COLOURS = {
     normalName: "black",
     winnerName: "darkyellow",
 
-    hpStat: "darkred",
-    apStat: "darkgreen",
+    hpStat: "#ffe2e2",
+    apStat: "#e1ffe2",
     rangeStat: "darkorange",
 
     thisPlayerRangeBorder: "blue",
@@ -40,6 +40,7 @@ let width = null, height = null;
 let canvasX = null, canvasY = null;
 
 let currState = null;
+const profileImages = new Map();
 
 let originX = null, originY = null;
 let squareSide = null, gridSide = null;
@@ -104,66 +105,170 @@ function setup() { /// drawing setup, name borrowed from p5.js
     document.querySelector("button#modalUpgradeButton").addEventListener("click", upgradeModalSubmitted);
 }
 
-function drawPlayer(p) {
-    let x = originX + p.pos.c * squareSide, y = originY + p.pos.r * squareSide;
-
-    ctx.fillStyle = (p.name == loggedInUname ? COLOURS.loggedInPlayerBorder : COLOURS.normalPlayerBorder);
-    if (gameState == "post-game" && currState.winner == p.name) {
-        ctx.fillStyle = COLOURS.winnerBorder;
+function getProfileImage(player) {
+    const version = player.profileImageVersion;
+    if (!version) {
+        profileImages.delete(player.name);
+        return null;
     }
-    ctx.fillRect(x, y, squareSide, squareSide);
 
-    const BORDER_WIDTH = 3, MARGIN = 5;
+    const cached = profileImages.get(player.name);
+    if (cached?.version === version) {
+        return cached.image.complete && cached.image.naturalWidth > 0 ? cached.image : null;
+    }
 
+    const image = new Image();
+    const entry = { version, image };
+    profileImages.set(player.name, entry);
+    image.addEventListener("load", () => {
+        if (profileImages.get(player.name) === entry) { draw(); }
+    });
+    image.addEventListener("error", () => {
+        console.error(`Could not load the profile picture for ${player.name}.`);
+    }, { once: true });
+    image.src = `/api/profile-image?${new URLSearchParams({
+        player: player.name,
+        v: version
+    })}`;
+    return null;
+}
+
+function wrapPlayerName(text, maxWidth, maxLines, font) {
+    ctx.font = font;
+    const characters = Array.from(text);
+    const lines = [];
+    let current = "";
+    let truncated = false;
+
+    for (const character of characters) {
+        if (!current && character === " ") { continue; }
+        let candidate = current + character;
+        while (ctx.measureText(candidate).width > maxWidth && current) {
+            const lastSpace = current.lastIndexOf(" ");
+            if (lastSpace >= 0) {
+                lines.push(current.slice(0, lastSpace));
+                current = current.slice(lastSpace + 1);
+            } else {
+                const currentCharacters = Array.from(current);
+                lines.push(currentCharacters.slice(0, -1).join(""));
+                current = currentCharacters.at(-1) ?? "";
+            }
+            if (lines.length >= maxLines) {
+                truncated = true;
+                break;
+            }
+            candidate = current + character;
+        }
+        if (truncated) { break; }
+        current = candidate;
+    }
+
+    if (current && !truncated) { lines.push(current.trim()); }
+    if (lines.length > maxLines) {
+        lines.length = maxLines;
+        truncated = true;
+    }
+    if (truncated && lines.length) {
+        let lastLine = Array.from(lines[maxLines - 1]);
+        while (lastLine.length && ctx.measureText(`${lastLine.join("")}…`).width > maxWidth) {
+            lastLine.pop();
+        }
+        lines[maxLines - 1] = `${lastLine.join("")}…`;
+    }
+    return lines;
+}
+
+function drawPlayer(p) {
+    const x = originX + p.pos.c * squareSide;
+    const y = originY + p.pos.r * squareSide;
+    const isWinner = gameState === "post-game" && currState.winner === p.name;
+    const isCurrentPlayer = p.name === loggedInUname;
+    const borderColor = isWinner
+        ? COLOURS.winnerBorder
+        : isCurrentPlayer ? COLOURS.loggedInPlayerBorder : COLOURS.normalPlayerBorder;
+    const backgroundColor = isWinner
+        ? COLOURS.winnerBackground
+        : isCurrentPlayer ? COLOURS.loggedInPlayerBackground : COLOURS.normalPlayerBackground;
+    const BORDER_WIDTH = 3;
     const left = x + BORDER_WIDTH;
     const top = y + BORDER_WIDTH;
-    const right = x + squareSide - BORDER_WIDTH;
-    const bottom = y + squareSide - BORDER_WIDTH;
+    const innerWidth = squareSide - BORDER_WIDTH * 2;
     const middle = x + squareSide / 2;
-    const innerWidth = squareSide - 2 * BORDER_WIDTH;
+    const bottom = y + squareSide - BORDER_WIDTH;
 
-    ctx.fillStyle = (p.name == loggedInUname ? COLOURS.loggedInPlayerBackground : COLOURS.normalPlayerBackground);
-    if (gameState == "post-game" && currState.winner == p.name) {
-        ctx.fillStyle = COLOURS.winnerBackground;
-    }
+    ctx.fillStyle = borderColor;
+    ctx.fillRect(x, y, squareSide, squareSide);
+    ctx.fillStyle = backgroundColor;
     ctx.fillRect(left, top, innerWidth, innerWidth);
 
-    ctx.lineWidth = 1;
+    const profileImage = getProfileImage(p);
+    if (profileImage) {
+        const sourceSize = Math.min(profileImage.naturalWidth, profileImage.naturalHeight);
+        const sourceX = (profileImage.naturalWidth - sourceSize) / 2;
+        const sourceY = (profileImage.naturalHeight - sourceSize) / 2;
+        ctx.drawImage(
+            profileImage,
+            sourceX, sourceY, sourceSize, sourceSize,
+            left, top, innerWidth, innerWidth
+        );
+    }
+
+    const viewportSize = Math.min(width, height);
+    const nameFontSize = Math.max(8, Math.min(20, squareSide * 0.06, viewportSize * 0.025));
+    const nameLineHeight = nameFontSize * 1.15;
+    const nameFont = `${nameFontSize}px 'EB Garamond', serif`;
+    const nameAreaHeight = innerWidth * 0.4;
+    const maxNameLines = Math.max(1, Math.min(5, Math.floor((nameAreaHeight - 4) / nameLineHeight)));
+    const displayedName = isWinner ? `Win! ${p.name} WInn!` : p.name;
+    const nameLines = wrapPlayerName(displayedName, innerWidth - 8, maxNameLines, nameFont);
+    const namePanelHeight = nameLines.length * nameLineHeight + 4;
+
+    ctx.fillStyle = "rgba(0, 0, 0, 0.72)";
+    ctx.fillRect(left, top, innerWidth, namePanelHeight);
     ctx.textAlign = "center";
-    ctx.font = "10px 'EB Garamond', serif";
-    ctx.textBaseline = "top";
-    ctx.fillStyle = COLOURS.normalName;
-    let name = p.name;
-    if (gameState == "post-game" && currState.winner == p.name) {
-        ctx.lineWidth = 2;
-        ctx.fillStyle = COLOURS.winnerName;
-        name = `Win! ${p.name} WInn!`;
-    }
-    const NAME_CUTOFF = 10;
-    if(name.length > NAME_CUTOFF){
-        let arr = name = name.split('');
-        arr.splice(Math.floor(name.length/2), 0, '\n');
-        name = arr.join('');
-    }
-    name = name.split('\n');
-    for(let i = 0; i < name.length; i++){
-        ctx.fillText(name[i], middle, top + MARGIN + 10*i, innerWidth);
+    ctx.textBaseline = "middle";
+    ctx.font = nameFont;
+    ctx.fillStyle = isWinner ? "#fff17a" : "#ffffff";
+    for (let i = 0; i < nameLines.length; i++) {
+        ctx.fillText(nameLines[i], middle, top + 2 + nameLineHeight * (i + 0.5), innerWidth - 8);
     }
 
-    ctx.textBaseline = "bottom";
+    const statsFontSize = Math.max(7, Math.min(16, nameFontSize * 0.85));
+    const statsLineHeight = statsFontSize * 1.2;
+    const compactStats = innerWidth < 95;
+    const statsLineCount = isCurrentPlayer && compactStats ? 2 : 1;
+    const statsPanelHeight = statsLineCount * statsLineHeight + 4;
+    const statsPanelTop = bottom - statsPanelHeight;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.76)";
+    ctx.fillRect(left, statsPanelTop, innerWidth, statsPanelHeight);
+    ctx.font = `${statsFontSize}px 'EB Garamond', serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
 
-    ctx.fillStyle = COLOURS.hpStat;
-    if (p.name == loggedInUname) {
-        ctx.textAlign = "left";
-        ctx.fillText(`Health: ${p.hp}`, left + MARGIN, bottom - MARGIN, innerWidth);
-
-        ctx.fillStyle = COLOURS.apStat;
-        ctx.textAlign = "right";
-        ctx.fillText(`${p.ap} :AP`, right - MARGIN, bottom - MARGIN, innerWidth);
+    if (compactStats) {
+        ctx.fillStyle = COLOURS.hpStat;
+        ctx.fillText(`HP: ${p.hp}`, middle, statsPanelTop + statsLineHeight / 2 + 2, innerWidth - 6);
+        if (isCurrentPlayer) {
+            ctx.fillStyle = COLOURS.apStat;
+            ctx.fillText(`AP: ${p.ap}`, middle, statsPanelTop + statsLineHeight * 1.5 + 2, innerWidth - 6);
+        }
     } else {
-        ctx.textAlign = "center";
-        ctx.fillText(`Health: ${p.hp}`, middle, bottom - MARGIN, innerWidth);
+        ctx.fillStyle = COLOURS.hpStat;
+        if (isCurrentPlayer) {
+            ctx.textAlign = "left";
+            ctx.fillText(`Health: ${p.hp}`, left + 4, statsPanelTop + statsPanelHeight / 2, innerWidth / 2 - 6);
+            ctx.fillStyle = COLOURS.apStat;
+            ctx.textAlign = "right";
+            ctx.fillText(`AP: ${p.ap}`, left + innerWidth - 4, statsPanelTop + statsPanelHeight / 2, innerWidth / 2 - 6);
+        } else {
+            ctx.textAlign = "center";
+            ctx.fillText(`Health: ${p.hp}`, middle, statsPanelTop + statsPanelHeight / 2, innerWidth - 8);
+        }
     }
+
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, squareSide - 1, squareSide - 1);
 }
 
 const ui = document.querySelector("div.clickedSquareUi");
@@ -424,6 +529,9 @@ function parseMessage({ data }) {
         location.href = "/list";
     } else if (msg.type == "reset") {
         location.href = "/account";
+    } else if (msg.type == "profileImage" && currState?.players[msg.player]) {
+        currState.players[msg.player].profileImageVersion = msg.version;
+        profileImages.delete(msg.player);
     } else if (msg.type == "error") {
         showErrorModal(msg.msg, null);
     }

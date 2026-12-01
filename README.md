@@ -6,6 +6,7 @@ Tank Tactics is an implementation of the game "Tank Turn Tactics" from [this GDC
 | README Links          |      Description          |
 | :-------------------- | :-----------------------: |
 | [Rules](#rules) | The rules of the game. |
+| [Chat](#chat) | Main, direct, and group chat. |
 | [Hosting the game](#hosting-the-game)|How to host and enter the game. |
 
 # Rules
@@ -45,6 +46,11 @@ When a player dies, they join the jury. Everyone in the jury votes every in-game
 
 ## Spectating
 You can spectate. This means watching the game without being logged in.
+
+# Chat
+Signed-in players can use the main chat, start direct messages, and create group chats with other players. Messages can be up to 8,000 characters. Blocking a player hides direct messages between those players; messages in shared main and group chats remain visible.
+
+Administrators can mute a player (they can read but not send) or revoke their chat access (they can neither read nor send). These controls are independent and reversible. Administrators can read all chat history, including direct messages, so chat is not private from the administrator. Chat history is stored with the game database; resetting clears it from the active database, but the private reset backup retains the previous data.
 
 # Hosting the game
 

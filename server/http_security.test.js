@@ -88,6 +88,20 @@ test("HTTP auth, admin start, cookie, origin, eval removal, and socket revocatio
         const firstCookie = firstCookieHeader.split(";")[0];
 
         assert.equal((await register("bobby", "another correct horse battery")).status, 204);
+        const namedPlayerPassword = "a strong password for the named player";
+        assert.equal((await register("Avery  O'Neil", namedPlayerPassword)).status, 204);
+        assert.equal((await register(" Avery O'Neil ", namedPlayerPassword)).status, 400);
+        assert.equal((await register("M".repeat(100), "a strong password for the long name")).status, 204);
+        assert.equal((await register("M".repeat(101), "a strong password for the long name")).status, 400);
+        const namedPlayerLogin = await fetch(`${origin}/api/login`, {
+            method: "POST",
+            headers: {
+                Origin: origin,
+                "Content-Type": "application/x-www-form-urlencoded"
+            },
+            body: new URLSearchParams({ uname: " Avery   O'Neil ", passwd: namedPlayerPassword })
+        });
+        assert.equal(namedPlayerLogin.status, 204);
         const queryCredentials = await fetch(`${origin}/api/login?uname=alice&passwd=${encodeURIComponent(firstPassword)}`, {
             method: "POST",
             headers: { Origin: origin }

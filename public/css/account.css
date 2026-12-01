@@ -1,0 +1,52 @@
+.profile-image-settings {
+    display: grid;
+    width: min(100% - 32px, 480px);
+    /* gap: 10px; */
+    justify-items: start;
+    margin: 1px;
+    padding: 1px;
+    border: 1px solid #000000;
+    box-sizing: border-box;
+    
+}
+
+.profile-image-settings h3 {
+    font-size: 1.15rem;
+}
+
+.profile-image-settings p {
+    max-width: 100%;
+}
+
+#profileImagePreview {
+    width: 64px;
+    height: 64px;
+    border: 1px solid #888;
+    object-fit: cover;
+}
+
+#profileImageInput {
+    max-width: 100%;
+}
+
+.profile-image-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.profile-image-actions button {
+    margin: 0;
+}
+
+#profileImageStatus[data-error="true"] {
+    color: #a23124;
+}
+
+@media (max-width: 480px) {
+    .profile-image-settings {
+        width: calc(100% - 20px);
+        margin: 18px auto;
+        padding: 12px;
+    }
+}

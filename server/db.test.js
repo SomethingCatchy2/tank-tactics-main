@@ -50,3 +50,32 @@ test("invalid existing database files are preserved for recovery", () => {
         fs.rmSync(dataDirectory, { recursive: true, force: true });
     }
 });
+
+test("existing databases are initialized with an empty main chat", () => {
+    const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "tank-tactics-chat-migration-"));
+    const previousDirectory = process.env.DATA_DIR;
+    process.env.DATA_DIR = dataDirectory;
+    const legacyDatabase = {
+        status: "registration",
+        accounts: {},
+        sessions: {},
+        gameState: null,
+        lastGaveOutAP: null,
+        firstGaveOutAP: null
+    };
+    fs.writeFileSync(path.join(dataDirectory, "db.json"), JSON.stringify(legacyDatabase), { mode: 0o600 });
+    try {
+        initDB();
+        assert.equal(db.chat.conversations.main.id, "main");
+        assert.deepEqual(db.chat.messages.main, []);
+        assert.deepEqual(db.chat.blocks, {});
+        assert.deepEqual(db.chat.restrictions, {});
+    } finally {
+        if (previousDirectory === undefined) {
+            delete process.env.DATA_DIR;
+        } else {
+            process.env.DATA_DIR = previousDirectory;
+        }
+        fs.rmSync(dataDirectory, { recursive: true, force: true });
+    }
+});

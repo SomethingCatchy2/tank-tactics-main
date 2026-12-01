@@ -95,6 +95,12 @@ export default class Game {
             ),
             grid: this.grid.serialise()
         }
+        for (const [name, player] of Object.entries(obj.players)) {
+            const profileImageVersion = globalThis.db?.accounts?.[name]?.profileImage?.id;
+            if (typeof profileImageVersion === "string" && /^[a-f0-9]{32}$/.test(profileImageVersion)) {
+                player.profileImageVersion = profileImageVersion;
+            }
+        }
         for(const uname in obj.players){
             if(uname != forPlayer){
                 obj.players[uname].vote = null;

@@ -38,6 +38,17 @@
             </div>
             <h2>Players and accounts</h2>
             <div id="players" class="players"></div>
+            <section id="chatArchive">
+                <h2>Chat archive</h2>
+                <p>Administrators can read all chats, including direct messages. Chat is not private from the administrator.</p>
+                <div class="chat-archive-controls">
+                    <label for="chatConversation">Conversation</label>
+                    <select id="chatConversation"></select>
+                    <button id="refreshChatArchive" type="button" class="secondary">Refresh chats</button>
+                    <button id="loadOlderChatMessages" type="button" class="secondary" hidden>Load older messages</button>
+                </div>
+                <ol id="chatMessages"></ol>
+            </section>
         </section>
     </main>
 </body>

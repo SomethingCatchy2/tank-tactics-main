@@ -12,6 +12,7 @@ import { ws_handler, giveOutApAndBroadcastResults } from "./ws.js"
 import dotEnv from "dotenv";
 import { getMostRecentApGrantAt, getNextApGrantAt, validateApSchedule } from "./ap_schedule.js";
 import { getAdminPasswordConfig, getPublicOrigin, isAllowedOrigin, validateProductionTransport } from "./security.js";
+import { MAX_PROFILE_IMAGE_REQUEST_BYTES } from "./profile_image.js";
 
 const envPath = path.resolve(".env");
 if (fs.existsSync(envPath)) {
@@ -36,14 +37,19 @@ validateApSchedule(AP_GIVE_TIME, AP_TIME_ZONE);
 initDB();
 
 const MAX_REQUEST_BODY_BYTES = 16 * 1024;
+const MAX_WEBSOCKET_PAYLOAD_BYTES = 64 * 1024;
 const httpListener = async (req, res) => {
     try {
+        const parsed = url.parse(req.url);
+        const bodyLimit = parsed.pathname === "/api/profile-image"
+            ? MAX_PROFILE_IMAGE_REQUEST_BYTES
+            : MAX_REQUEST_BODY_BYTES;
         const chunks = [];
         let bodyBytes = 0;
         let tooLarge = false;
         for await (const chunk of req) {
             bodyBytes += chunk.length;
-            if (bodyBytes > MAX_REQUEST_BODY_BYTES) {
+            if (bodyBytes > bodyLimit) {
                 tooLarge = true;
                 chunks.length = 0;
             } else if (!tooLarge) {
@@ -56,7 +62,6 @@ const httpListener = async (req, res) => {
             return;
         }
         req.body = Buffer.concat(chunks).toString("utf8");
-        const parsed = url.parse(req.url);
         const pathname = parsed.pathname || "/";
         if (pathname.startsWith("/api/")) {
             await api_endpoint(parsed, req, res);
@@ -102,7 +107,7 @@ if(process.env.USE_HTTPS == "true"){
 let webSocketServer = new ws.WebSocketServer({
     server: webServer,
     path: "/api/ws",
-    maxPayload: MAX_REQUEST_BODY_BYTES,
+    maxPayload: MAX_WEBSOCKET_PAYLOAD_BYTES,
     perMessageDeflate: false
 });
 webSocketServer.on("connection", ws_handler);

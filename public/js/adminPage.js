@@ -3,6 +3,9 @@ const controlsPanel = document.querySelector("#controlsPanel");
 const loginForm = document.querySelector("#loginForm");
 const message = document.querySelector("#message");
 const playersPanel = document.querySelector("#players");
+const chatConversationSelect = document.querySelector("#chatConversation");
+const chatMessages = document.querySelector("#chatMessages");
+const loadOlderChatMessages = document.querySelector("#loadOlderChatMessages");
 
 function showMessage(text) {
     message.textContent = text;
@@ -76,6 +79,53 @@ function addButton(card, text, className, onClick) {
     card.appendChild(button);
 }
 
+function addChatRestrictionControls(card, player) {
+    const section = document.createElement("section");
+    section.className = "chat-restrictions";
+    const heading = document.createElement("h4");
+    heading.textContent = "Chat privileges";
+    section.append(heading);
+
+    const muted = document.createElement("input");
+    muted.type = "checkbox";
+    muted.checked = player.muted;
+    const accessRevoked = document.createElement("input");
+    accessRevoked.type = "checkbox";
+    accessRevoked.checked = player.accessRevoked;
+
+    const addToggle = (input, labelText) => {
+        const label = document.createElement("label");
+        label.append(input, document.createTextNode(labelText));
+        section.append(label);
+    };
+    addToggle(muted, "Muted (can read, cannot send)");
+    addToggle(accessRevoked, "Chat access removed (cannot read or send)");
+
+    const updateRestrictions = async () => {
+        muted.disabled = true;
+        accessRevoked.disabled = true;
+        try {
+            const result = await request("chat-restrictions", {
+                player: player.name,
+                muted: String(muted.checked),
+                accessRevoked: String(accessRevoked.checked)
+            });
+            showMessage(result.message);
+        } catch (error) {
+            showMessage(error.message);
+        }
+        try {
+            await loadState();
+        } catch (error) {
+            showMessage(error.message);
+            showSignedOut();
+        }
+    };
+    muted.addEventListener("change", updateRestrictions);
+    accessRevoked.addEventListener("change", updateRestrictions);
+    card.append(section);
+}
+
 async function perform(path, values) {
     try {
         const result = await request(path, values);
@@ -96,6 +146,7 @@ function makePlayerCard(player, status, dim) {
     const heading = document.createElement("h3");
     heading.textContent = player.name;
     card.appendChild(heading);
+    addChatRestrictionControls(card, player);
 
     if (status === "registration") {
         addInfo(card, "Registered account");
@@ -149,7 +200,88 @@ async function loadState() {
     document.querySelector("#endButton").hidden = state.status !== "in-game";
     playersPanel.replaceChildren(...state.players.map(player =>
         makePlayerCard(player, state.status, state.dim)));
+    await loadChatConversations();
 }
+
+function makeAdminMessageElement(message) {
+    const item = document.createElement("li");
+    item.className = "admin-chat-message";
+    item.dataset.messageId = message.id;
+    const header = document.createElement("header");
+    const sender = document.createElement("span");
+    sender.textContent = message.sender;
+    const time = document.createElement("time");
+    time.dateTime = new Date(message.sentAt).toISOString();
+    time.textContent = new Date(message.sentAt).toLocaleString();
+    header.append(sender, time);
+    const text = document.createElement("div");
+    text.textContent = message.text;
+    item.append(header, text);
+    return item;
+}
+
+async function loadAdminChatMessages(before = null) {
+    const conversationId = chatConversationSelect.value;
+    if (!conversationId) {
+        chatMessages.replaceChildren();
+        loadOlderChatMessages.hidden = true;
+        return;
+    }
+
+    const params = new URLSearchParams({ conversationId });
+    if (before) { params.set("before", before); }
+    try {
+        const result = await request(`chat/messages?${params}`);
+        if (!before) {
+            chatMessages.replaceChildren(...result.messages.map(makeAdminMessageElement));
+        } else {
+            const oldHeight = chatMessages.scrollHeight;
+            const displayed = new Set(Array.from(chatMessages.children, item => item.dataset.messageId));
+            const older = result.messages
+                .filter(item => !displayed.has(item.id))
+                .map(makeAdminMessageElement);
+            chatMessages.prepend(...older);
+            chatMessages.scrollTop += chatMessages.scrollHeight - oldHeight;
+        }
+        loadOlderChatMessages.hidden = !result.hasMore;
+        if (!before) {
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+async function loadChatConversations() {
+    const selected = chatConversationSelect.value;
+    try {
+        const result = await request("chat/conversations");
+        chatConversationSelect.replaceChildren();
+        for (const conversation of result.conversations) {
+            const option = document.createElement("option");
+            option.value = conversation.id;
+            const type = conversation.type === "main" ? "Main" :
+                conversation.type === "dm" ? "Direct" : "Group";
+            option.textContent = `${type}: ${conversation.name} (${conversation.members.join(", ")})`;
+            chatConversationSelect.append(option);
+        }
+        if (result.conversations.some(conversation => conversation.id === selected)) {
+            chatConversationSelect.value = selected;
+        }
+        await loadAdminChatMessages();
+    } catch (error) {
+        showMessage(error.message);
+    }
+}
+
+chatConversationSelect.addEventListener("change", () => loadAdminChatMessages());
+document.querySelector("#refreshChatArchive").addEventListener("click", loadChatConversations);
+loadOlderChatMessages.addEventListener("click", () => {
+    const firstMessage = chatMessages.firstElementChild;
+    if (firstMessage) {
+        loadAdminChatMessages(firstMessage.dataset.messageId);
+    }
+});
 
 loginForm.addEventListener("submit", async event => {
     event.preventDefault();
