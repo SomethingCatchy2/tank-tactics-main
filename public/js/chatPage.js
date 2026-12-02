@@ -46,6 +46,10 @@ function randomHoverColor() {
 }
 
 function getPlayerColors(username) {
+    const chosenColor = chatState?.nameColors?.[username];
+    if (chosenColor) {
+        return { name: chosenColor };
+    }
     if (!playerColors.has(username)) {
         playerColors.set(username, {
             name: `hsl(${Math.floor(Math.random() * 360)} 50% 50%)`

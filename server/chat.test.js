@@ -119,6 +119,27 @@ test("chat supports conversations, blocking, limits, and reversible admin restri
         });
         assert.deepEqual(await avatarState.json(), { version: avatarVersion });
         assert.equal((await fetch(`${origin}/api/profile-image/state`)).status, 401);
+        assert.equal((await fetch(`${origin}/api/player-color/state`)).status, 401);
+        const saveNameColor = color => fetch(`${origin}/api/player-color`, {
+            method: "PUT",
+            headers: {
+                Origin: origin,
+                Cookie: cookies.alice,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ color })
+        });
+        const chosenNameColor = await saveNameColor("#4A82C8");
+        assert.equal(chosenNameColor.status, 200);
+        assert.deepEqual(await chosenNameColor.json(), { color: "#4A82C8" });
+        assert.deepEqual(await (await fetch(`${origin}/api/player-color/state`, {
+            headers: { Cookie: cookies.alice }
+        })).json(), { color: "#4A82C8" });
+        assert.equal((await saveNameColor("red")).status, 400);
+        assert.equal((await (await fetch(`${origin}/api/list_users`)).json())
+            .find(player => player.name === "alice").nameColor, "#4A82C8");
+        assert.equal((await (await fetch(`${origin}/api/list_users`)).json())
+            .find(player => player.name === "alice").profileImageVersion, avatarVersion);
         const avatarResponse = await fetch(
             `${origin}/api/profile-image?${new URLSearchParams({ player: "alice", v: avatarVersion })}`,
             { headers: { Cookie: cookies.bobby } }
@@ -129,6 +150,26 @@ test("chat supports conversations, blocking, limits, and reversible admin restri
             Buffer.from(await avatarResponse.arrayBuffer()),
             Buffer.from(avatarDataUrl.split(",")[1], "base64")
         );
+        const publicAvatarResponse = await fetch(
+            `${origin}/api/public-profile-image?${new URLSearchParams({ player: "alice", v: avatarVersion })}`
+        );
+        assert.equal(publicAvatarResponse.status, 200);
+        assert.equal(publicAvatarResponse.headers.get("cache-control"), "public, max-age=3600, immutable");
+        assert.deepEqual(
+            Buffer.from(await publicAvatarResponse.arrayBuffer()),
+            Buffer.from(avatarDataUrl.split(",")[1], "base64")
+        );
+        assert.equal((await fetch(
+            `${origin}/api/profile-image?${new URLSearchParams({ player: "alice", v: avatarVersion })}`
+        )).status, 401);
+        assert.equal((await fetch(`${origin}/api/profile-image`, {
+            method: "PUT",
+            headers: {
+                Origin: origin,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ dataUrl: avatarDataUrl })
+        })).status, 401);
         assert.equal((await fetch(`${origin}/api/profile-image?player=alice&v=invalid`,
             { headers: { Cookie: cookies.bobby } })).status, 404);
         const invalidAvatarUpload = await fetch(`${origin}/api/profile-image`, {
@@ -217,6 +258,26 @@ test("chat supports conversations, blocking, limits, and reversible admin restri
         const aliceSocket = await socketFor("alice");
         const bobbySocket = await socketFor("bobby");
         const carolSocket = await socketFor("carol");
+
+        const colorRefresh = nextSocketMessage(bobbySocket, message => message.type === "chatRefresh");
+        const changedNameColor = await saveNameColor("#C34D62");
+        assert.equal(changedNameColor.status, 200);
+        assert.equal((await colorRefresh).type, "chatRefresh");
+        const bobbyColorState = await (await chatRequest("bobby", "state")).json();
+        assert.equal(bobbyColorState.nameColors.alice, "#C34D62");
+
+        const resetColorRefresh = nextSocketMessage(bobbySocket, message => message.type === "chatRefresh");
+        const resetNameColor = await saveNameColor(null);
+        assert.equal(resetNameColor.status, 200);
+        assert.deepEqual(await resetNameColor.json(), { color: null });
+        assert.equal((await resetColorRefresh).type, "chatRefresh");
+        assert.equal((await (await fetch(`${origin}/api/list_users`)).json())
+            .find(player => player.name === "alice").nameColor, null);
+        for (let change = 0; change < 27; change++) {
+            const color = `#${(change + 1).toString(16).padStart(6, "0")}`;
+            assert.equal((await saveNameColor(color)).status, 200);
+        }
+        assert.equal((await saveNameColor("#FFFFFF")).status, 429);
 
         const profileImageUpdate = nextSocketMessage(bobbySocket, message =>
             message.type === "profileImage" && message.player === "alice");
@@ -348,7 +409,7 @@ test("chat supports conversations, blocking, limits, and reversible admin restri
             conversationId: group.id,
             text: "This should be blocked."
         }));
-        assert.match((await mutedError).message, /muted/i);
+        assert.match((await mutedError).message, /first amendment rights/i);
 
         assert.equal((await adminRequest("chat-restrictions", {
             player: "bobby",

@@ -31,14 +31,34 @@
             list.sort((a, b)=>b.hp-a.hp).forEach(u => {
                 let li = document.createElement("li");
                 let name = document.createElement("span");
+                const isDead = gameState !== "registration" && u.hp <= 0;
+
+                if (u.profileImageVersion) {
+                    let avatar = document.createElement("img");
+                    avatar.src = `/api/public-profile-image?${new URLSearchParams({
+                        player: u.name,
+                        v: u.profileImageVersion
+                    })}`;
+                    avatar.alt = "";
+                    avatar.width = 24;
+                    avatar.height = 24;
+                    avatar.style.objectFit = "cover";
+                    avatar.style.verticalAlign = "middle";
+                    avatar.style.marginRight = "6px";
+                    if (isDead) {
+                        avatar.style.filter = "grayscale(100%)";
+                    }
+                    li.appendChild(avatar);
+                }
+
                 name.innerText = u.name;
                 if (u.name == loggedInUname) {
                     name.innerText += " (You)";
                 }
-                name.style.color = randomDarkColor();
+                name.style.color = isDead ? "#000" : u.nameColor || randomDarkColor();
                 li.appendChild(name);
 
-                if(gameState == "in-game" && u.hp <= 0){
+                if (isDead) {
                     li.classList.add("playerList-dead");
                 }else if(gameState == "post-game" && u.winner){
                     li.classList.add("playerList-winner");

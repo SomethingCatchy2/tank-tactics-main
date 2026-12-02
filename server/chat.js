@@ -2,6 +2,7 @@ import * as crypto from "node:crypto";
 import { saveDB } from "./db.js";
 import Game from "./game.js";
 import { getProfileImageVersion } from "./profile_image.js";
+import { getPlayerNameColor } from "./player_color.js";
 
 export const MAX_CHAT_MESSAGE_LENGTH = 8000;
 const MESSAGE_PAGE_SIZE = 100;
@@ -150,6 +151,9 @@ export function getChatState(uname) {
         .sort((a, b) => a.type === "main" ? -1 : b.type === "main" ? 1 : b.updatedAt - a.updatedAt);
     return {
         username: uname,
+        nameColors: Object.fromEntries(
+            Object.keys(db.accounts).map(player => [player, getPlayerNameColor(player)])
+        ),
         profileImages: Object.fromEntries(
             Object.keys(db.accounts).map(player => [player, getProfileImageVersion(player)])
         ),

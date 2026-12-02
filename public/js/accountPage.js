@@ -73,7 +73,65 @@ function setupListeners() {
 
     document.querySelector("button#modalRegisterButton")?.addEventListener("click", _register);
     document.querySelector("button#unregisterButton")?.addEventListener("click", _unregister);
+    setupPlayerColorControls();
     setupProfileImageControls();
+}
+
+function setPlayerColorStatus(message, isError = false) {
+    const status = document.querySelector("#playerColorStatus");
+    if (!status) { return; }
+    status.textContent = message;
+    status.dataset.error = String(isError);
+}
+
+function setupPlayerColorControls() {
+    const input = document.querySelector("#playerColorInput");
+    if (!input) { return; }
+    const saveButton = document.querySelector("#savePlayerColorButton");
+    const resetButton = document.querySelector("#resetPlayerColorButton");
+
+    async function updateColor(color) {
+        saveButton.disabled = true;
+        resetButton.disabled = true;
+        setPlayerColorStatus(color === null ? "yay randommm color! i set it now." : "I save this.");
+        try {
+            const response = await fetch("/api/player-color", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ color })
+            });
+            if (!response.ok) {
+                throw new Error(await response.text() || "I can't save the color. (cus I'm a burnt table cloth)");
+            }
+            const result = await response.json();
+            setPlayerColorStatus(result.color ? "okay, I saved it." : "random is color now");
+        } catch (error) {
+            setPlayerColorStatus(error.message, true);
+        } finally {
+            saveButton.disabled = false;
+            resetButton.disabled = false;
+        }
+    }
+
+    saveButton.addEventListener("click", () => updateColor(input.value));
+    resetButton.addEventListener("click", () => updateColor(null));
+
+    fetch("/api/player-color/state")
+        .then(async response => {
+            if (!response.ok) {
+                throw new Error(await response.text() || "I can't load your color rn.");
+            }
+            return response.json();
+        })
+        .then(({ color }) => {
+            if (color) {
+                input.value = color;
+                setPlayerColorStatus("your color, is yeah.");
+            } else {
+                setPlayerColorStatus("your random is color.");
+            }
+        })
+        .catch(error => setPlayerColorStatus(error.message, true));
 }
 
 const MAX_PROFILE_IMAGE_BYTES = 2 * 1024 * 1024;

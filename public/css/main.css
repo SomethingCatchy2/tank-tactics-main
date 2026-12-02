@@ -34,8 +34,8 @@ button {
     border: 3px groove var(--text-col);
     background-color: var(--button-bkg-col);
     color: var(--text-col);
-    font-size: large;
-    margin: 10px;
+    /* font-size: large; */
+    /* margin: 10px; */
     cursor: pointer;
 }
 

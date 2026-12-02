@@ -62,7 +62,7 @@
             </p>
             <span><span id="userIcon">You is: </span><span class="username">USERNAME</span></span>
 
-            
+
 
             <div style="text-align: center;">
                 <hr>
@@ -70,10 +70,20 @@
                 <br>
                 <button class="onlyRegistration" id="unregisterButton">Unregister</button>
             </div>
+            <section class="player-color-settings" aria-labelledby="playerColorHeading">
+                <p id="playerColorHeading">if you don't want your color to be random, <br>you can pick one specifically here;</p>
+                <input id="playerColorInput" type="color" value="#7d4be6">
+                <div class="player-color-actions">
+                    <button id="savePlayerColorButton" type="button">Save</button>
+                    <button id="resetPlayerColorButton" type="button">I want random color again. peas.</button>
+                    <p id="playerColorStatus" role="status" aria-live="polite"></p>
+                </div>
+            </section>
             <section class="profile-image-settings" aria-labelledby="profileImageHeading">
                 <h3 id="profileImageHeading">Do ya wanna profile pictur?</h3>
                 <img id="profileImagePreview" alt="Your profile picture" hidden>
-                <p>your can picture pick if you want (100% RECOMENEDNED). It appears beside your chat messages and on the game map. Must smaler than 2 MEGA bites.</p>
+                <p>your can picture pick if you want (100% RECOMENEDNED). It appears beside your chat messages and on
+                    the game map. Must smaler than 2 MEGA bites. (the server will catch on fire if it's bigger)</p>
                 <label for="profileImageInput">Choose a picture</label>
                 <input id="profileImageInput" type="file" accept="image/png,image/jpeg">
                 <div class="profile-image-actions">

@@ -41,6 +41,11 @@ import {
     removeProfileImage,
     saveProfileImage
 } from "./profile_image.js";
+import {
+    getPlayerNameColor,
+    isValidPlayerColor,
+    setPlayerNameColor
+} from "./player_color.js";
 
 const COOKIE_EXPIRY = 2 * 24 * 60 * 60 * 1000;
 const ADMIN_SESSION_EXPIRY = 4 * 60 * 60 * 1000;
@@ -61,6 +66,8 @@ function clearSessionCookie() {
 function listUsers() {
     const list = Object.keys(db.accounts).map(name => ({
         name,
+        nameColor: getPlayerNameColor(name),
+        profileImageVersion: getProfileImageVersion(name),
         hp: db.status !== "registration" ? Game.instance?.players[name]?.hp ?? 0 : 1,
         winner: db.status === "post-game" && Game.instance?.winner === name
     }));
@@ -458,9 +465,11 @@ function applyRateLimit(req, action, scope) {
             ? { limit: 12, windowMs: 60 * 60 * 1000 }
             : action === "profileImage"
                 ? { limit: 10, windowMs: 15 * 60 * 1000 }
-                : action === "adminLogin"
-                    ? { limit: 5, windowMs: 15 * 60 * 1000 }
-                    : { limit: 5, windowMs: 15 * 60 * 1000 };
+                : action === "playerColor"
+                    ? { limit: 30, windowMs: 5 * 60 * 1000 }
+                    : action === "adminLogin"
+                        ? { limit: 5, windowMs: 15 * 60 * 1000 }
+                        : { limit: 5, windowMs: 15 * 60 * 1000 };
     return allowRateLimit(rateLimitKey(req, action, scope), policy.limit, policy.windowMs);
 }
 
@@ -517,6 +526,49 @@ export default async function apiEndpoint(parsed, req, res) {
                     contentType: "application/json; charset=utf-8"
                 }
                 : { status: 401, data: "Sign in to manage your profile picture." };
+        } else if (endpoint === "player-color/state" && req.method === "GET") {
+            const uname = getSessionUser(cookies);
+            result = uname
+                ? {
+                    status: 200,
+                    data: JSON.stringify({ color: getPlayerNameColor(uname) }),
+                    contentType: "application/json; charset=utf-8"
+                }
+                : { status: 401, data: "Sign in to manage your name color." };
+        } else if (endpoint === "player-color" && req.method === "PUT") {
+            const uname = getSessionUser(cookies);
+            const body = parseJsonBody(req);
+            if (!uname) {
+                result = { status: 401, data: "Sign in to change your name color." };
+            } else if (!body || (body.color !== null && !isValidPlayerColor(body.color))) {
+                result = { status: 400, data: "Please choose a real life for real cool color. I can't do that one specifically." };
+            } else if (!applyRateLimit(req, "playerColor")) {
+                result = { status: 429, data: "STOP. you have changed the color like a million times. Come back like 5 minutes if really need to change it again." };
+            } else {
+                const color = setPlayerNameColor(uname, body.color);
+                broadcastChatRefresh(Object.keys(db.accounts));
+                result = {
+                    status: 200,
+                    data: JSON.stringify({ color }),
+                    contentType: "application/json; charset=utf-8"
+                };
+            }
+        } else if (endpoint === "public-profile-image" && req.method === "GET") {
+            const params = new URLSearchParams(parsed.query || "");
+            const player = params.get("player");
+            if (typeof player !== "string" || !Object.hasOwn(db.accounts, player)) {
+                result = { status: 404, data: "Profile picture not found." };
+            } else {
+                const image = readProfileImage(player, params.get("v"));
+                result = image
+                    ? {
+                        status: 200,
+                        data: image.data,
+                        contentType: image.contentType,
+                        cacheControl: "public, max-age=3600, immutable"
+                    }
+                    : { status: 404, data: "Profile picture not found." };
+            }
         } else if (endpoint === "profile-image" && req.method === "GET") {
             const uname = getSessionUser(cookies);
             const params = new URLSearchParams(parsed.query || "");

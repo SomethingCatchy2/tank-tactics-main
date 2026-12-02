@@ -1,3 +1,4 @@
+
 .profile-image-settings {
     display: grid;
     width: min(100% - 32px, 480px);
@@ -16,6 +17,21 @@
 
 .profile-image-settings p {
     max-width: 100%;
+}
+
+
+
+.player-color-settings {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    /* gap: 8px; */
+}
+
+.player-color-settings h3,
+#playerColorStatus {
+    /* flex-basis: 100%; */
+    margin: 0;
 }
 
 #profileImagePreview {
@@ -44,6 +60,7 @@
 }
 
 @media (max-width: 480px) {
+    /* .player-color-settings, */
     .profile-image-settings {
         width: calc(100% - 20px);
         margin: 18px auto;
