@@ -47,6 +47,7 @@ let originX = null, originY = null;
 let baseSquareSide = null, squareSide = null, gridSide = null;
 let zoom = 1;
 let dim = null;
+let hasUserAdjustedBoard = false;
 
 let selectedSquare = null;
 let distsFromPlayer = null;
@@ -54,6 +55,7 @@ let distsFromPlayer = null;
 let errorModalOKFunction = null;
 let resizeObserver = null;
 let pixelRatioQuery = null;
+let gameStateTimeout = null;
 
 function boundOrigin() {
     if (gridSide > width) {
@@ -112,11 +114,14 @@ function setup() { /// drawing setup, name borrowed from p5.js
 
 function resizeCanvas() {
     if (!ctx) return;
-    const rect = ctx.canvas.getBoundingClientRect();
+    const container = ctx.canvas.parentElement;
+    const rect = container.getBoundingClientRect();
     const previousWidth = width;
     const previousHeight = height;
-    width = rect.width;
-    height = rect.height;
+    width = Math.max(1, rect.width);
+    height = Math.max(1, rect.height);
+    ctx.canvas.style.width = `${width}px`;
+    ctx.canvas.style.height = `${height}px`;
     canvasX = rect.left;
     canvasY = rect.top;
     pixelRatio = window.devicePixelRatio || 1;
@@ -125,6 +130,11 @@ function resizeCanvas() {
     ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
 
     if (currState && dim) {
+        if (!hasUserAdjustedBoard) {
+            setup();
+            draw();
+            return;
+        }
         const fitSide = Math.min(width / dim, height / dim);
         baseSquareSide = Math.max(fitSide, 45);
         squareSide = baseSquareSide * zoom;
@@ -137,9 +147,20 @@ function resizeCanvas() {
 }
 
 function observePixelRatio() {
-    pixelRatioQuery?.removeEventListener("change", onPixelRatioChange);
+    if (pixelRatioQuery) {
+        if (pixelRatioQuery.removeEventListener) {
+            pixelRatioQuery.removeEventListener("change", onPixelRatioChange);
+        } else {
+            pixelRatioQuery.removeListener(onPixelRatioChange);
+        }
+    }
+    if (!window.matchMedia) return;
     pixelRatioQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
-    pixelRatioQuery.addEventListener("change", onPixelRatioChange, { once: true });
+    if (pixelRatioQuery.addEventListener) {
+        pixelRatioQuery.addEventListener("change", onPixelRatioChange, { once: true });
+    } else {
+        pixelRatioQuery.addListener(onPixelRatioChange);
+    }
 }
 
 function onPixelRatioChange() {
@@ -147,7 +168,7 @@ function onPixelRatioChange() {
     observePixelRatio();
 }
 
-function setZoom(nextZoom, focusX = width / 2, focusY = height / 2) {
+function setZoom(nextZoom, focusX = width / 2, focusY = height / 2, userInitiated = true) {
     if (!dim || !baseSquareSide) return;
     const minZoom = Math.min(0.15, Math.min(width / dim, height / dim) / baseSquareSide);
     const boundedZoom = Math.max(minZoom, Math.min(5, nextZoom));
@@ -155,6 +176,7 @@ function setZoom(nextZoom, focusX = width / 2, focusY = height / 2) {
     const boardX = (focusX - originX) / squareSide;
     const boardY = (focusY - originY) / squareSide;
     zoom = boundedZoom;
+    if (userInitiated) hasUserAdjustedBoard = true;
     squareSide = baseSquareSide * zoom;
     gridSide = squareSide * dim;
     originX = focusX - boardX * squareSide;
@@ -167,7 +189,8 @@ function setZoom(nextZoom, focusX = width / 2, focusY = height / 2) {
 function fitBoard() {
     if (!dim) return;
     const fitSide = Math.min(width / dim, height / dim);
-    setZoom(Math.min(1, fitSide / baseSquareSide));
+    setZoom(Math.min(1, fitSide / baseSquareSide), width / 2, height / 2, false);
+    hasUserAdjustedBoard = false;
 }
 
 function getProfileImage(player) {
@@ -562,6 +585,7 @@ function addCanvasListeners() {
         const deltaY = event.clientY - activePointer.startY;
         if (!activePointer.moved && Math.hypot(deltaX, deltaY) > 4) {
             activePointer.moved = true;
+            hasUserAdjustedBoard = true;
             canvas.classList.add("is-panning");
         }
         if (!activePointer.moved) return;
@@ -633,6 +657,8 @@ function parseMessage({ data }) {
         currState.grid = Grid.deserialise(currState.grid);
         dim = currState.dim;
         setup();
+        clearTimeout(gameStateTimeout);
+        document.querySelector("#boardStatus").hidden = true;
     } else if (msg.type == "playerJoined") {
         const player = { ...msg.player, pos: crd(msg.player.pos) };
         currState.players[player.name] = player;
@@ -817,8 +843,10 @@ export async function gamePageInit(_ctx, _width, _height) {
     ctx = _ctx;
     resizeCanvas();
     window.addEventListener("resize", resizeCanvas);
-    resizeObserver = new ResizeObserver(resizeCanvas);
-    resizeObserver.observe(ctx.canvas.parentElement);
+    if (window.ResizeObserver) {
+        resizeObserver = new ResizeObserver(resizeCanvas);
+        resizeObserver.observe(ctx.canvas.parentElement);
+    }
     observePixelRatio();
 
     document.querySelector("button#modalAttackButton").addEventListener("click", attackModalSubmitted);
@@ -841,17 +869,40 @@ export async function gamePageInit(_ctx, _width, _height) {
     }, 250);
 
     ws = new WebSocket(`${location.protocol.replace("http", "ws")}//${location.host}/api/ws`);
+    let fatalErrorShown = false;
+    const showBoardError = message => {
+        if (fatalErrorShown) return;
+        fatalErrorShown = true;
+        clearInterval(loadingAnimationInterval);
+        clearTimeout(gameStateTimeout);
+        const status = document.querySelector("#boardStatus");
+        status.textContent = message;
+        status.hidden = false;
+        showErrorModal(message, location.reload.bind(location));
+    };
+    ws.addEventListener("message", event => {
+        try {
+            parseMessage(event);
+        } catch (error) {
+            console.error("Could not process game board data.", error);
+            showBoardError("The game board data could not be loaded. Please reload the page.");
+        }
+    });
+    ws.addEventListener("error", () => {
+        showBoardError("Could not connect to the game. Please reload the page.");
+    });
+    ws.addEventListener("close", () => {
+        showBoardError("The game connection closed. Please reload the page.");
+    });
+    gameStateTimeout = setTimeout(() => {
+        if (!currState) {
+            showBoardError("The game board is taking too long to load. Please reload the page.");
+        }
+    }, 15000);
     ws.addEventListener("open", () => {
         clearInterval(loadingAnimationInterval);
 
         addCanvasListeners();
         addSelectedMenuListeners();
-
-        ws.addEventListener("message", parseMessage);
-        const inCaseOfEmergency = () => {
-            showErrorModal("Connection error, reload page.", location.reload.bind(location));
-        };
-        ws.addEventListener("error", inCaseOfEmergency);
-        ws.addEventListener("close", inCaseOfEmergency);
     });
 }

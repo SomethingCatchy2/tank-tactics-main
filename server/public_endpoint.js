@@ -86,7 +86,8 @@ export default function publicEndpoint(parsed, req, res) {
 
     res.writeHead(200, {
         "Content-Type": MIME_TYPES.get(path.extname(filePath).toLowerCase()) || "application/octet-stream",
-        "Content-Length": fs.statSync(filePath).size
+        "Content-Length": fs.statSync(filePath).size,
+        "Cache-Control": "no-cache"
     });
     if (req.method === "HEAD") {
         res.end();

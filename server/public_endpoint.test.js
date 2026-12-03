@@ -34,5 +34,6 @@ test("static serving permits normal pages and rejects other methods", () => {
     const page = request("/account.html");
     assert.equal(page.status, 200);
     assert.equal(page.headers["Content-Type"], "text/html; charset=utf-8");
+    assert.equal(page.headers["Cache-Control"], "no-cache");
     assert.equal(request("/account.html", "POST").status, 405);
 });
