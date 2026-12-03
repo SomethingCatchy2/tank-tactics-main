@@ -320,6 +320,38 @@ export function removeChatUser(uname) {
     jury.members = jury.members.filter(member => member !== uname);
 }
 
+export function renameChatUser(previousName, newName) {
+    const blocks = chatData().blocks;
+    if (Object.hasOwn(blocks, previousName)) {
+        blocks[newName] = blocks[previousName];
+        delete blocks[previousName];
+    }
+    for (const blockedUsers of Object.values(blocks)) {
+        for (let index = 0; index < blockedUsers.length; index++) {
+            if (blockedUsers[index] === previousName) {
+                blockedUsers[index] = newName;
+            }
+        }
+    }
+
+    const restrictions = chatData().restrictions;
+    if (Object.hasOwn(restrictions, previousName)) {
+        restrictions[newName] = restrictions[previousName];
+        delete restrictions[previousName];
+    }
+    for (const conversation of Object.values(chatData().conversations)) {
+        conversation.members = conversation.members.map(member =>
+            member === previousName ? newName : member);
+    }
+    for (const messages of Object.values(chatData().messages)) {
+        for (const message of messages) {
+            if (message.sender === previousName) {
+                message.sender = newName;
+            }
+        }
+    }
+}
+
 export function postChatMessage(uname, conversationId, text) {
     const conversation = assertCanAccessConversation(uname, conversationId);
     if (getChatRestrictions(uname).muted) {

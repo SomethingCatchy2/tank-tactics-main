@@ -9,6 +9,7 @@ import Game from "./game.js";
 import public_endpoint from "./public_endpoint.js";
 import api_endpoint from "./api.js";
 import { ws_handler, giveOutApAndBroadcastResults } from "./ws.js"
+import { list_ws_handler } from "./list_ws.js";
 import dotEnv from "dotenv";
 import { getMostRecentApGrantAt, getNextApGrantAt, validateApSchedule } from "./ap_schedule.js";
 import { getAdminPasswordConfig, getPublicOrigin, isAllowedOrigin, validateProductionTransport } from "./security.js";
@@ -41,7 +42,7 @@ const MAX_WEBSOCKET_PAYLOAD_BYTES = 64 * 1024;
 const httpListener = async (req, res) => {
     try {
         const parsed = url.parse(req.url);
-        const bodyLimit = parsed.pathname === "/api/profile-image"
+        const bodyLimit = ["/api/profile-image", "/api/admin/profile-image"].includes(parsed.pathname)
             ? MAX_PROFILE_IMAGE_REQUEST_BYTES
             : MAX_REQUEST_BODY_BYTES;
         const chunks = [];
@@ -104,28 +105,39 @@ if(process.env.USE_HTTPS == "true"){
         .listen(PORT, process.env.HOST || "127.0.0.1", serverCreatedCallback);
 }
 
-let webSocketServer = new ws.WebSocketServer({
-    server: webServer,
+const webSocketServer = new ws.WebSocketServer({
+    noServer: true,
     path: "/api/ws",
     maxPayload: MAX_WEBSOCKET_PAYLOAD_BYTES,
     perMessageDeflate: false
 });
 webSocketServer.on("connection", ws_handler);
-webSocketServer.shouldHandle = function (req) {
-    if (this.clients.size >= 500) { return false; }
-    if (!isAllowedOrigin(req.headers.origin)) { return false; }
-    if (db.status == "registration") { return false; }
-
-    /// from default shouldHandle function
-    if (this.options.path) {
-        const index = req.url.indexOf('?');
-        const pathname = index !== -1 ? req.url.slice(0, index) : req.url;
-
-        if (pathname !== this.options.path) return false;
+const listWebSocketServer = new ws.WebSocketServer({
+    noServer: true,
+    path: "/api/list-ws",
+    maxPayload: MAX_WEBSOCKET_PAYLOAD_BYTES,
+    perMessageDeflate: false
+});
+listWebSocketServer.on("connection", list_ws_handler);
+webServer.on("upgrade", (req, socket, head) => {
+    const index = req.url.indexOf("?");
+    const pathname = index === -1 ? req.url : req.url.slice(0, index);
+    const socketServer = pathname === webSocketServer.options.path
+        ? webSocketServer
+        : pathname === listWebSocketServer.options.path
+            ? listWebSocketServer
+            : null;
+    if (!socketServer || socketServer.clients.size >= 500 ||
+        !isAllowedOrigin(req.headers.origin) ||
+        (socketServer === webSocketServer && db.status === "registration")) {
+        socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
     }
-
-    return true;
-}
+    socketServer.handleUpgrade(req, socket, head, client => {
+        socketServer.emit("connection", client, req);
+    });
+});
 webServer.requestTimeout = 30_000;
 webServer.headersTimeout = 35_000;
 webServer.maxConnections = 1000;

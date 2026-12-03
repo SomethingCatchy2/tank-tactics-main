@@ -61,6 +61,21 @@ form label {
     margin: 0;
 }
 
+.profile-image-controls {
+    display: grid;
+    justify-items: start;
+    gap: 0.4rem;
+    margin: 0.75rem 0;
+}
+
+.profile-image-controls img {
+    object-fit: cover;
+}
+
+#registrationOnlyNote {
+    margin: 0.5rem 0;
+}
+
 #chatArchive {
     margin-top: 2rem;
 }

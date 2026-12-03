@@ -13,6 +13,7 @@ import {
     broadcastProfileImageUpdate,
     broadcastChatUserAccess,
     closeSessionSockets,
+    renamePlayerSockets,
     resetGameSockets
 } from "./ws.js";
 import { Coord } from "../lib/coord.js";
@@ -29,6 +30,7 @@ import {
     getChatState,
     leaveGroupConversation,
     removeChatUser,
+    renameChatUser,
     setChatBlock,
     setChatRestrictions
 } from "./chat.js";
@@ -272,6 +274,7 @@ function adminState() {
     const players = db.status === "registration"
         ? Object.keys(db.accounts).map(name => ({
             name,
+            profileImageVersion: getProfileImageVersion(name),
             ...getChatRestrictions(name)
         }))
         : Object.values(Game.instance?.players || {}).map(player => ({
@@ -280,6 +283,7 @@ function adminState() {
             ap: player.ap,
             range: player.range,
             pos: player.pos,
+            profileImageVersion: getProfileImageVersion(player.name),
             ...getChatRestrictions(player.name)
         }));
     return adminJson(200, "Current game state.", {
@@ -417,6 +421,64 @@ function adminRemovePlayer(form) {
     removeChatUser(player);
     saveDB();
     return adminJson(200, `Removed the ${player} account.`);
+}
+
+function adminRenamePlayer(form) {
+    const player = form?.player;
+    const newName = normalizeUsername(form?.newName);
+    if (db.status !== "registration") {
+        return adminJson(400, "Accounts can only be renamed during registration.");
+    }
+    if (typeof player !== "string" || !Object.hasOwn(db.accounts, player)) {
+        return adminJson(404, "That account does not exist.");
+    }
+    if (!isValidUsername(newName)) {
+        return adminJson(400, "The new name does not match the username requirements.");
+    }
+    if (newName === player) {
+        return adminJson(400, "Choose a different name.");
+    }
+    if (Object.hasOwn(db.accounts, newName)) {
+        return adminJson(409, "That username is already taken.");
+    }
+
+    for (const [sessionId, session] of Object.entries(db.sessions)) {
+        if (session.uname === player) {
+            session.uname = newName;
+        }
+    }
+    renamePlayerSockets(player, newName);
+    const account = db.accounts[player];
+    account.uname = newName;
+    db.accounts[newName] = account;
+    delete db.accounts[player];
+    renameChatUser(player, newName);
+    saveDB();
+    return adminJson(200, `Renamed ${player} to ${newName}.`);
+}
+
+function adminProfileImage(req, player, dataUrl) {
+    if (typeof player !== "string" || !Object.hasOwn(db.accounts, player)) {
+        return adminJson(404, "That account does not exist.");
+    }
+    if (!applyRateLimit(req, "profileImage", player)) {
+        return adminJson(429, "Too many profile picture updates. Try again later.");
+    }
+    const version = saveProfileImage(player, dataUrl);
+    broadcastChatRefresh(Object.keys(db.accounts));
+    broadcastProfileImageUpdate(player, version);
+    return adminJson(200, `Updated ${player}'s profile picture.`, { version });
+}
+
+function adminRemoveProfileImage(form) {
+    const player = form?.player;
+    if (typeof player !== "string" || !Object.hasOwn(db.accounts, player)) {
+        return adminJson(404, "That account does not exist.");
+    }
+    removeProfileImage(player);
+    broadcastChatRefresh(Object.keys(db.accounts));
+    broadcastProfileImageUpdate(player, null);
+    return adminJson(200, `Removed ${player}'s profile picture.`);
 }
 
 function adminReset(form) {
@@ -745,6 +807,15 @@ export default async function apiEndpoint(parsed, req, res) {
             result = adminKill(parseFormBody(req));
         } else if (endpoint === "admin/remove-player" && req.method === "POST") {
             result = adminRemovePlayer(parseFormBody(req));
+        } else if (endpoint === "admin/rename-player" && req.method === "POST") {
+            result = adminRenamePlayer(parseFormBody(req));
+        } else if (endpoint === "admin/profile-image" && req.method === "PUT") {
+            const body = parseJsonBody(req);
+            result = body && typeof body.player === "string" && typeof body.dataUrl === "string"
+                ? adminProfileImage(req, body.player, body.dataUrl)
+                : adminJson(400, "Provide a player and a valid profile picture.");
+        } else if (endpoint === "admin/profile-image" && req.method === "DELETE") {
+            result = adminRemoveProfileImage(parseFormBody(req));
         } else if (endpoint === "admin/reset" && req.method === "POST") {
             result = adminReset(parseFormBody(req));
         } else if (endpoint.startsWith("admin/")) {

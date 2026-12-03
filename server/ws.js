@@ -119,6 +119,22 @@ export function closeSessionSockets(sessionId) {
     }
 }
 
+export function renamePlayerSockets(previousName, newName) {
+    const playerSockets = userSocks.get(previousName);
+    if (!playerSockets) return;
+    let renamedSockets = userSocks.get(newName);
+    if (!renamedSockets) {
+        renamedSockets = new Set();
+        userSocks.set(newName, renamedSockets);
+    }
+    for (const id of playerSockets) {
+        const sock = socks.get(id);
+        if (sock) sock.user = newName;
+        renamedSockets.add(id);
+    }
+    userSocks.delete(previousName);
+}
+
 export function broadcastPrivateUpdates(updates) {
     for (const update of updates) {
         sendToPlayer({ type: "updates", updates: [update] }, update.player);

@@ -11,13 +11,28 @@ function showMessage(text) {
     message.textContent = text;
 }
 
-async function request(path, values) {
-    const options = { method: values ? "POST" : "GET" };
+async function request(path, values, method = values ? "POST" : "GET") {
+    const options = { method };
     if (values) {
         options.headers = { "Content-Type": "application/x-www-form-urlencoded" };
         options.body = new URLSearchParams(values);
     }
     const response = await fetch(`/api/admin/${path}`, options);
+    const result = response.headers.get("content-type")?.includes("application/json")
+        ? await response.json()
+        : { message: await response.text() };
+    if (!response.ok) {
+        throw new Error(result.message || "The request could not be completed.");
+    }
+    return result;
+}
+
+async function requestJson(path, method, values) {
+    const response = await fetch(`/api/admin/${path}`, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(values)
+    });
     const result = response.headers.get("content-type")?.includes("application/json")
         ? await response.json()
         : { message: await response.text() };
@@ -68,6 +83,29 @@ function addForm(card, labelText, fields, onSubmit) {
         await onSubmit(Object.fromEntries(new FormData(form)));
     });
     card.appendChild(form);
+}
+
+function addTextForm(card, labelText, name, value, onSubmit) {
+    const form = document.createElement("form");
+    const label = document.createElement("label");
+    label.textContent = labelText;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.name = name;
+    input.value = value;
+    input.maxLength = 100;
+    input.required = true;
+    label.append(input);
+    form.append(label);
+    const button = document.createElement("button");
+    button.type = "submit";
+    button.textContent = "Rename";
+    form.append(button);
+    form.addEventListener("submit", async event => {
+        event.preventDefault();
+        await onSubmit(Object.fromEntries(new FormData(form)));
+    });
+    card.append(form);
 }
 
 function addButton(card, text, className, onClick) {
@@ -126,6 +164,89 @@ function addChatRestrictionControls(card, player) {
     card.append(section);
 }
 
+function readImageAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.addEventListener("load", () => {
+            if (typeof reader.result === "string") {
+                resolve(reader.result);
+            } else {
+                reject(new Error("Could not read the selected profile picture."));
+            }
+        }, { once: true });
+        reader.addEventListener("error", () => {
+            reject(reader.error || new Error("Could not read the selected profile picture."));
+        }, { once: true });
+        reader.readAsDataURL(file);
+    });
+}
+
+function addProfileImageControls(card, player) {
+    const section = document.createElement("section");
+    section.className = "profile-image-controls";
+    const heading = document.createElement("h4");
+    heading.textContent = "Profile picture";
+    const preview = document.createElement("img");
+    preview.alt = `${player.name}'s profile picture`;
+    preview.width = 64;
+    preview.height = 64;
+    preview.hidden = !player.profileImageVersion;
+    if (player.profileImageVersion) {
+        preview.src = `/api/public-profile-image?${new URLSearchParams({
+            player: player.name,
+            v: player.profileImageVersion
+        })}`;
+    }
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/png,image/jpeg";
+    input.setAttribute("aria-label", `Choose a profile picture for ${player.name}`);
+    const saveButton = document.createElement("button");
+    saveButton.type = "button";
+    saveButton.textContent = "Save profile picture";
+    saveButton.disabled = true;
+    input.addEventListener("change", () => {
+        saveButton.disabled = !input.files?.length;
+    });
+    saveButton.addEventListener("click", async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        if (!["image/png", "image/jpeg"].includes(file.type)) {
+            showMessage("Choose a PNG or JPEG profile picture.");
+            return;
+        }
+        saveButton.disabled = true;
+        try {
+            const dataUrl = await readImageAsDataUrl(file);
+            await requestJson("profile-image", "PUT", { player: player.name, dataUrl });
+            showMessage(`Updated ${player.name}'s profile picture.`);
+            await loadState();
+        } catch (error) {
+            showMessage(error.message);
+            saveButton.disabled = false;
+        }
+    });
+    const removeButton = document.createElement("button");
+    removeButton.type = "button";
+    removeButton.className = "danger";
+    removeButton.textContent = "Remove profile picture";
+    removeButton.hidden = !player.profileImageVersion;
+    removeButton.addEventListener("click", async () => {
+        if (!confirm(`Remove ${player.name}'s profile picture?`)) return;
+        removeButton.disabled = true;
+        try {
+            await request("profile-image", { player: player.name }, "DELETE");
+            showMessage(`Removed ${player.name}'s profile picture.`);
+            await loadState();
+        } catch (error) {
+            showMessage(error.message);
+            removeButton.disabled = false;
+        }
+    });
+    section.append(heading, preview, input, saveButton, removeButton);
+    card.append(section);
+}
+
 async function perform(path, values) {
     try {
         const result = await request(path, values);
@@ -146,12 +267,15 @@ function makePlayerCard(player, status, dim) {
     const heading = document.createElement("h3");
     heading.textContent = player.name;
     card.appendChild(heading);
+    addProfileImageControls(card, player);
     addChatRestrictionControls(card, player);
 
     if (status === "registration") {
         addInfo(card, "Registered account");
-        addButton(card, "Remove account", "danger", async () => {
-            if (confirm(`Remove ${player.name}'s account? This cannot be undone.`)) {
+        addTextForm(card, "Rename account", "newName", player.name,
+            values => perform("rename-player", { ...values, player: player.name }));
+        addButton(card, "Delete account", "danger", async () => {
+            if (confirm(`Delete ${player.name}'s account? This cannot be undone.`)) {
                 await perform("remove-player", { player: player.name });
             }
         });
@@ -196,6 +320,7 @@ async function loadState() {
     loginPanel.hidden = true;
     controlsPanel.hidden = false;
     document.querySelector("#gameStatus").textContent = state.status;
+    document.querySelector("#registrationOnlyNote").hidden = state.status === "registration";
     document.querySelector("#startButton").hidden = state.status !== "registration";
     document.querySelector("#endButton").hidden = state.status !== "in-game";
     playersPanel.replaceChildren(...state.players.map(player =>
