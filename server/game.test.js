@@ -31,3 +31,20 @@ test("game updates expose only the recipient's AP changes", () => {
         { player: "bob", stat: "hp", val: 1 }
     ]);
 });
+
+test("adding a player keeps the board dimensions and occupies a free square", () => {
+    const game = new Game(["alice", "bobby"]);
+    const originalDim = game.dim;
+    const occupied = new Set(Object.values(game.players).map(player => player.pos.toString()));
+
+    const player = game.addPlayer("carol");
+
+    assert.equal(game.dim, originalDim);
+    assert.equal(game.alivePlayers, 3);
+    assert.equal(game.getAvailableSpaceCount(), originalDim * originalDim - 3);
+    assert.ok(player);
+    assert.equal(player.hp, 3);
+    assert.equal(player.ap, 0);
+    assert.equal(occupied.has(player.pos.toString()), false);
+    assert.equal(game.grid[player.pos], "carol");
+});

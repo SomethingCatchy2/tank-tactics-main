@@ -72,9 +72,51 @@ function setupListeners() {
     document.querySelector("button#logOutButton")?.addEventListener("click", _logout);
 
     document.querySelector("button#modalRegisterButton")?.addEventListener("click", _register);
+    document.querySelector("button#ticketRegisterButton")?.addEventListener("click", () => {
+        openModal(document.querySelector("div#registerModalBkg"));
+    });
     document.querySelector("button#unregisterButton")?.addEventListener("click", _unregister);
     setupPlayerColorControls();
     setupProfileImageControls();
+}
+
+let ticketRegistrationRefreshTimer = null;
+
+function setupTicketRegistration() {
+    if (loggedInUname !== null) { return; }
+    refreshTicketRegistration();
+    if (ticketRegistrationRefreshTimer === null) {
+        ticketRegistrationRefreshTimer = window.setInterval(refreshTicketRegistration, 15000);
+    }
+}
+
+async function refreshTicketRegistration() {
+    if (loggedInUname !== null) { return; }
+    const button = document.querySelector("#ticketRegisterButton");
+    const status = document.querySelector("#ticketRegistrationStatus");
+    if (!button || !status) { return; }
+
+    try {
+        const response = await fetch(`${location.origin}/api/registration-tickets`);
+        if (!response.ok) {
+            throw new Error(await response.text() || "Could not check game registration.");
+        }
+        const { available } = await response.json();
+        if (!Number.isSafeInteger(available) || available < 0) {
+            throw new Error("The server returned an invalid ticket count.");
+        }
+        if (available > 0) {
+            button.hidden = false;
+            status.textContent = `${available} registration slot(s) are open for the current game.`;
+            status.hidden = false;
+        } else {
+            button.hidden = true;
+            status.hidden = true;
+        }
+    } catch (error) {
+        status.textContent = error.message;
+        status.hidden = false;
+    }
 }
 
 function setPlayerColorStatus(message, isError = false) {

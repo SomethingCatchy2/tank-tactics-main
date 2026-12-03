@@ -37,6 +37,7 @@
             setupListeners();
             if (gameState == "in-game") {
                 setupApCountdown();
+                setupTicketRegistration();
             }
         })();
     </script>
@@ -53,6 +54,8 @@
             <button onclick='openModal(document.querySelector("div#loginModalBkg"));'>Log In</button>
             <button class="onlyRegistration"
                 onclick='openModal(document.querySelector("div#registerModalBkg"));'>Register</button>
+            <button id="ticketRegisterButton" type="button" hidden>Register to join this game</button>
+            <p id="ticketRegistrationStatus" role="status" aria-live="polite" hidden></p>
         </template>
         <template id="loggedIn">
             <h2>User Stuff and EpicCounter3000</h2>

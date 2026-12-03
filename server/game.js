@@ -58,6 +58,43 @@ export default class Game {
         this.gameOver = false;
         this.winner = null;
     }
+    getAvailableSpaceCount() {
+        let count = 0;
+        for (let r = 0; r < this.dim; r++) {
+            for (let c = 0; c < this.dim; c++) {
+                if (this.grid[crd(r, c)] == null) count++;
+            }
+        }
+        return count;
+    }
+    addPlayer(uname) {
+        if (this.gameOver || typeof uname !== "string" ||
+            Object.hasOwn(this.players, uname)) {
+            return null;
+        }
+        const available = [];
+        for (let r = 0; r < this.dim; r++) {
+            for (let c = 0; c < this.dim; c++) {
+                const pos = crd(r, c);
+                if (this.grid[pos] == null) available.push(pos);
+            }
+        }
+        if (!available.length) return null;
+
+        shuffleArray(available);
+        const player = {
+            name: uname,
+            hp: 3,
+            ap: 0,
+            range: 2,
+            pos: available[0],
+            vote: null
+        };
+        this.players[uname] = player;
+        this.grid[player.pos] = uname;
+        this.alivePlayers++;
+        return player;
+    }
     static deserialise(str) {
         let obj = JSON.parse(str);
         let ret = new Game();

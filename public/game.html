@@ -22,20 +22,19 @@
             if(gameState == "registration"){ location.href = "/account"; }
             let canvas = document.querySelector("canvas#game-canvas");
             let ctx = canvas.getContext("2d");
-
-            let {width, height} = document.querySelector("main").getBoundingClientRect();
-
-            canvas.width = width;
-            canvas.height = height;
-
-            gamePageInit(ctx, width, height);
+            gamePageInit(ctx);
         })();
     </script>
 </head>
 
 <body>
-    <main>
+    <main class="game-board">
         <canvas id="game-canvas"></canvas>
+        <div id="boardControls" role="group" aria-label="Board zoom controls">
+            <button id="zoomOutButton" type="button" aria-label="Zoom out">−</button>
+            <button id="zoomInButton" type="button" aria-label="Zoom in">+</button>
+            <button id="fitBoardButton" type="button">Fit board</button>
+        </div>
     </main>
     <!-- NAVIGATION BAR -->
     <i class="incl" data-incl="nav"></i>

@@ -1,4 +1,13 @@
 const socket = new WebSocket(`${location.protocol.replace("http", "ws")}//${location.host}/api/list-ws`);
+socket.addEventListener("message", event => {
+    try {
+        if (JSON.parse(event.data).type === "playersChanged") {
+            location.reload();
+        }
+    } catch (error) {
+        console.error("Could not read the player list update.", error);
+    }
+});
 let confettiCanvas = null;
 let confettiContext = null;
 let confettiParticles = [];

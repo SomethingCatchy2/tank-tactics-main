@@ -36,6 +36,23 @@
                 <button id="endButton" type="button" class="secondary">End game</button>
                 <button id="resetButton" type="button" class="danger">Reset database</button>
             </div>
+            <section id="testUsersPanel">
+                <h2>Registration phase testing</h2>
+                <p>Add 20 test accounts named hahahaFishOne through hahahaFishTwenty. Each password matches its username; these intentionally weak credentials are for testing only.</p>
+                <button id="populateTestUsersButton" type="button">Add 20 test users</button>
+            </section>
+            <section id="lateRegistrationPanel" hidden>
+                <h2>In-game registration tickets</h2>
+                <p>Each ticket allows one player to join the current game in an unoccupied square. Tickets expire 48 hours after creation and are removed when the game ends.</p>
+                <p>Open tickets: <strong id="registrationTicketCount">0</strong></p>
+                <form id="registrationTicketForm">
+                    <label for="registrationTicketAmount">New tickets (available board spaces: <span id="registrationTicketCapacity">0</span>)</label>
+                    <input id="registrationTicketAmount" name="count" type="number" min="1" step="1" value="1" required>
+                    <button id="openRegistrationTicketsButton" type="submit">Open tickets for 48 hours</button>
+                </form>
+                <ul id="registrationTicketExpirations"></ul>
+                <button id="closeRegistrationTicketsButton" type="button" class="secondary" hidden>Close all tickets</button>
+            </section>
             <h2>Players and accounts</h2>
             <p id="registrationOnlyNote">Account renaming and deletion are only available during registration.</p>
             <div id="players" class="players"></div>

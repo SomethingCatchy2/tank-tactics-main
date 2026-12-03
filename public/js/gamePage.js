@@ -38,18 +38,22 @@ let ws = null;
 let ctx = null;
 let width = null, height = null;
 let canvasX = null, canvasY = null;
+let pixelRatio = 1;
 
 let currState = null;
 const profileImages = new Map();
 
 let originX = null, originY = null;
-let squareSide = null, gridSide = null;
+let baseSquareSide = null, squareSide = null, gridSide = null;
+let zoom = 1;
 let dim = null;
 
 let selectedSquare = null;
 let distsFromPlayer = null;
 
 let errorModalOKFunction = null;
+let resizeObserver = null;
+let pixelRatioQuery = null;
 
 function boundOrigin() {
     if (gridSide > width) {
@@ -74,11 +78,10 @@ function centerCoordinates(pos) {
 }
 
 function setup() { /// drawing setup, name borrowed from p5.js
-    let { x: cx, y: cy } = ctx.canvas.getBoundingClientRect();
-    canvasX = cx;
-    canvasY = cy;
-
-    squareSide = Math.max(Math.min(width / dim, height / dim), 45);
+    const fitSide = Math.min(width / dim, height / dim);
+    baseSquareSide = Math.max(fitSide, 45);
+    zoom = Math.min(1, fitSide / baseSquareSide);
+    squareSide = baseSquareSide * zoom;
     gridSide = squareSide * dim;
 
     if (loggedInUname && currState.players[loggedInUname].hp > 0) {
@@ -95,14 +98,76 @@ function setup() { /// drawing setup, name borrowed from p5.js
                 aliveCount++;
             }
         }
-        avgR /= aliveCount;
-        avgC /= aliveCount
-        centerCoordinates(new Coord(Math.round(avgR), Math.round(avgC)));
+        if (aliveCount) {
+            avgR /= aliveCount;
+            avgC /= aliveCount;
+            centerCoordinates(new Coord(Math.round(avgR), Math.round(avgC)));
+        } else {
+            originX = width / 2 - gridSide / 2;
+            originY = height / 2 - gridSide / 2;
+        }
     }
+    boundOrigin();
+}
 
-    document.querySelector("button#modalAttackButton").addEventListener("click", attackModalSubmitted);
-    document.querySelector("button#modalGiveButton").addEventListener("click", giveModalSubmitted);
-    document.querySelector("button#modalUpgradeButton").addEventListener("click", upgradeModalSubmitted);
+function resizeCanvas() {
+    if (!ctx) return;
+    const rect = ctx.canvas.getBoundingClientRect();
+    const previousWidth = width;
+    const previousHeight = height;
+    width = rect.width;
+    height = rect.height;
+    canvasX = rect.left;
+    canvasY = rect.top;
+    pixelRatio = window.devicePixelRatio || 1;
+    ctx.canvas.width = Math.max(1, Math.round(width * pixelRatio));
+    ctx.canvas.height = Math.max(1, Math.round(height * pixelRatio));
+    ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+
+    if (currState && dim) {
+        const fitSide = Math.min(width / dim, height / dim);
+        baseSquareSide = Math.max(fitSide, 45);
+        squareSide = baseSquareSide * zoom;
+        gridSide = squareSide * dim;
+        originX += (width - previousWidth) / 2;
+        originY += (height - previousHeight) / 2;
+        boundOrigin();
+        draw();
+    }
+}
+
+function observePixelRatio() {
+    pixelRatioQuery?.removeEventListener("change", onPixelRatioChange);
+    pixelRatioQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    pixelRatioQuery.addEventListener("change", onPixelRatioChange, { once: true });
+}
+
+function onPixelRatioChange() {
+    resizeCanvas();
+    observePixelRatio();
+}
+
+function setZoom(nextZoom, focusX = width / 2, focusY = height / 2) {
+    if (!dim || !baseSquareSide) return;
+    const minZoom = Math.min(0.15, Math.min(width / dim, height / dim) / baseSquareSide);
+    const boundedZoom = Math.max(minZoom, Math.min(5, nextZoom));
+    if (boundedZoom === zoom || !squareSide) return;
+    const boardX = (focusX - originX) / squareSide;
+    const boardY = (focusY - originY) / squareSide;
+    zoom = boundedZoom;
+    squareSide = baseSquareSide * zoom;
+    gridSide = squareSide * dim;
+    originX = focusX - boardX * squareSide;
+    originY = focusY - boardY * squareSide;
+    boundOrigin();
+    draw();
+    updateSelectedMenu();
+}
+
+function fitBoard() {
+    if (!dim) return;
+    const fitSide = Math.min(width / dim, height / dim);
+    setZoom(Math.min(1, fitSide / baseSquareSide));
 }
 
 function getProfileImage(player) {
@@ -289,8 +354,8 @@ function drawSelectedUi() {
         y = originY + selectedSquare.r * squareSide + squareSide + 5;
     }
 
-    ui.style.left = x + "px";
-    ui.style.top = y + "px";
+    ui.style.left = canvasX + x + "px";
+    ui.style.top = canvasY + y + "px";
 }
 
 function draw() {
@@ -430,8 +495,10 @@ function updateSelectedMenu() {
 }
 
 function handleClick(cx, cy) {
+    if (!currState || !dim || !squareSide) return;
     const x = cx - originX, y = cy - originY;
     let pos = new Coord(Math.floor(y / squareSide), Math.floor(x / squareSide));
+    if (!pos.inBounds(dim)) return;
 
     if (selectedSquare != null && selectedSquare.equals(pos)) {
         selectedSquare = null;
@@ -443,56 +510,116 @@ function handleClick(cx, cy) {
     draw();
 }
 
-let panStartCoords = null;
-let panOffset = null, originBeforePan = null;
-let panningTouch = null;
+let activePointer = null;
+const activePointers = new Map();
+let pinchGesture = null;
 
 function addCanvasListeners() {
-    ctx.canvas.addEventListener("click", ev => {
-        handleClick(ev.clientX - canvasX, ev.clientY - canvasY);
-    })
-    ctx.canvas.addEventListener("touchstart", ev => {
-        if (ev.touches.length != 1) { return; }
-        panningTouch = ev.touches[0].identifier;
-        panStartCoords = { x: ev.touches[0].clientX - canvasX, y: ev.touches[0].clientY - canvasY };
-        panOffset = { x: 0, y: 0 };
-        originBeforePan = { x: originX, y: originY };
-    });
-    ctx.canvas.addEventListener("touchmove", ev => {
-        ev.preventDefault();
-        for (const touch of ev.changedTouches) {
-            if (touch.identifier != panningTouch) { continue }
-            panOffset.x = touch.clientX - canvasX - panStartCoords.x;
-            panOffset.y = touch.clientY - canvasY - panStartCoords.y;
-            originX = originBeforePan.x + panOffset.x;
-            originY = originBeforePan.y + panOffset.y;
-            boundOrigin();
-            draw();
+    const canvas = ctx.canvas;
+    canvas.addEventListener("pointerdown", event => {
+        if (!currState || !dim) return;
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        const point = { x: event.clientX, y: event.clientY };
+        activePointers.set(event.pointerId, point);
+        canvas.setPointerCapture(event.pointerId);
+        if (activePointers.size === 2) {
+            const [first, second] = [...activePointers.values()];
+            pinchGesture = {
+                distance: Math.hypot(second.x - first.x, second.y - first.y),
+                zoom
+            };
+            activePointer = null;
+            canvas.classList.remove("is-panning");
+            return;
         }
+        activePointer = {
+            id: event.pointerId,
+            startX: point.x,
+            startY: point.y,
+            originX,
+            originY,
+            moved: false
+        };
     });
-    ctx.canvas.addEventListener("touchcancel", ev => {
-        for (const touch of ev.changedTouches) {
-            if (touch.identifier != panningTouch) { continue }
-            console.warn("touch canceled: ", ev);
-            panningTouch = null;
-            panStartCoords = null;
-            panOffset = null;
-            originX = originBeforePan.x;
-            originY = originBeforePan.y;
-            originBeforePan = null;
-            boundOrigin();
-            draw();
+    canvas.addEventListener("pointermove", event => {
+        if (activePointers.has(event.pointerId)) {
+            activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
         }
-    });
-    ctx.canvas.addEventListener("touchend", ev => {
-        for (const touch of ev.changedTouches) {
-            if (touch.identifier != panningTouch) { continue }
-            panningTouch = null;
-            panStartCoords = null;
-            panOffset = null;
-            originBeforePan = null;
+        if (pinchGesture && activePointers.size >= 2) {
+            const [first, second] = [...activePointers.values()];
+            const distance = Math.hypot(second.x - first.x, second.y - first.y);
+            if (pinchGesture.distance > 0) {
+                setZoom(
+                    pinchGesture.zoom * distance / pinchGesture.distance,
+                    (first.x + second.x) / 2 - canvasX,
+                    (first.y + second.y) / 2 - canvasY
+                );
+            }
+            return;
         }
+        if (!activePointer || event.pointerId !== activePointer.id) return;
+        const deltaX = event.clientX - activePointer.startX;
+        const deltaY = event.clientY - activePointer.startY;
+        if (!activePointer.moved && Math.hypot(deltaX, deltaY) > 4) {
+            activePointer.moved = true;
+            canvas.classList.add("is-panning");
+        }
+        if (!activePointer.moved) return;
+        originX = activePointer.originX + deltaX;
+        originY = activePointer.originY + deltaY;
+        boundOrigin();
+        draw();
     });
+    const finishPointer = event => {
+        if (pinchGesture) {
+            activePointers.delete(event.pointerId);
+            if (activePointers.size < 2) {
+                pinchGesture = null;
+                const remaining = activePointers.entries().next().value;
+                if (remaining) {
+                    const [id, point] = remaining;
+                    activePointer = {
+                        id,
+                        startX: point.x,
+                        startY: point.y,
+                        originX,
+                        originY,
+                        moved: true
+                    };
+                    canvas.classList.add("is-panning");
+                } else {
+                    activePointer = null;
+                    canvas.classList.remove("is-panning");
+                }
+            }
+            return;
+        }
+        if (!activePointer || event.pointerId !== activePointer.id) return;
+        const pointer = activePointer;
+        activePointer = null;
+        activePointers.delete(event.pointerId);
+        canvas.classList.remove("is-panning");
+        if (!pointer.moved) {
+            handleClick(event.clientX - canvasX, event.clientY - canvasY);
+        }
+    };
+    canvas.addEventListener("pointerup", finishPointer);
+    canvas.addEventListener("pointercancel", event => {
+        activePointers.delete(event.pointerId);
+        pinchGesture = null;
+        activePointer = null;
+        canvas.classList.remove("is-panning");
+    });
+    canvas.addEventListener("wheel", event => {
+        if (event.ctrlKey) return;
+        event.preventDefault();
+        const factor = Math.exp(-event.deltaY * 0.001);
+        setZoom(zoom * factor, event.clientX - canvasX, event.clientY - canvasY);
+    }, { passive: false });
+
+    document.querySelector("#zoomInButton").addEventListener("click", () => setZoom(zoom * 1.2));
+    document.querySelector("#zoomOutButton").addEventListener("click", () => setZoom(zoom / 1.2));
+    document.querySelector("#fitBoardButton").addEventListener("click", fitBoard);
 }
 
 function parseMessage({ data }) {
@@ -505,8 +632,15 @@ function parseMessage({ data }) {
         }
         currState.grid = Grid.deserialise(currState.grid);
         dim = currState.dim;
-        console.log(currState);
         setup();
+    } else if (msg.type == "playerJoined") {
+        const player = { ...msg.player, pos: crd(msg.player.pos) };
+        currState.players[player.name] = player;
+        currState.grid[player.pos] = player.name;
+        currState.alivePlayers++;
+        if (loggedInUname && currState.players[loggedInUname]?.pos) {
+            distsFromPlayer = currState.grid.getDistsFromPos(currState.players[loggedInUname].pos);
+        }
     } else if (msg.type == "updates") {
         msg.updates.forEach(u => {
             if (u.stat == "pos") {
@@ -681,8 +815,17 @@ function showErrorModal(errorText, okFunction) {
 */
 export async function gamePageInit(_ctx, _width, _height) {
     ctx = _ctx;
-    width = _width;
-    height = _height;
+    resizeCanvas();
+    window.addEventListener("resize", resizeCanvas);
+    resizeObserver = new ResizeObserver(resizeCanvas);
+    resizeObserver.observe(ctx.canvas.parentElement);
+    observePixelRatio();
+
+    document.querySelector("button#modalAttackButton").addEventListener("click", attackModalSubmitted);
+    document.querySelector("button#modalGiveButton").addEventListener("click", giveModalSubmitted);
+    document.querySelector("button#modalUpgradeButton").addEventListener("click", upgradeModalSubmitted);
+    document.querySelector("div#errorModalBkg button#errorModalOKButton")
+        .addEventListener("click", errorModalOKClicked);
 
     let loadingAnimationInterval = setInterval(() => {
         ctx.fillStyle = COLOURS.gridBackground;
@@ -703,7 +846,6 @@ export async function gamePageInit(_ctx, _width, _height) {
 
         addCanvasListeners();
         addSelectedMenuListeners();
-        document.querySelector("div#errorModalBkg button#errorModalOKButton").addEventListener("click", errorModalOKClicked);
 
         ws.addEventListener("message", parseMessage);
         const inCaseOfEmergency = () => {

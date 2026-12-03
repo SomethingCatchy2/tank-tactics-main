@@ -6,9 +6,70 @@ const playersPanel = document.querySelector("#players");
 const chatConversationSelect = document.querySelector("#chatConversation");
 const chatMessages = document.querySelector("#chatMessages");
 const loadOlderChatMessages = document.querySelector("#loadOlderChatMessages");
+let registrationTicketCountdown = null;
 
 function showMessage(text) {
     message.textContent = text;
+}
+
+function formatTicketCountdown(expiresAt) {
+    const remaining = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+    const days = Math.floor(remaining / 86400);
+    const hours = Math.floor((remaining % 86400) / 3600);
+    const minutes = Math.floor((remaining % 3600) / 60);
+    const seconds = remaining % 60;
+    return `${days}d ${String(hours).padStart(2, "0")}:` +
+        `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+function renderRegistrationTickets(tickets, availableSpaces) {
+    const panel = document.querySelector("#lateRegistrationPanel");
+    const amountInput = document.querySelector("#registrationTicketAmount");
+    const openButton = document.querySelector("#openRegistrationTicketsButton");
+    const closeButton = document.querySelector("#closeRegistrationTicketsButton");
+    const ticketCount = document.querySelector("#registrationTicketCount");
+    const ticketCapacity = document.querySelector("#registrationTicketCapacity");
+    const expirations = document.querySelector("#registrationTicketExpirations");
+    panel.hidden = document.querySelector("#gameStatus").textContent !== "in-game";
+
+    if (registrationTicketCountdown) {
+        clearInterval(registrationTicketCountdown);
+        registrationTicketCountdown = null;
+    }
+
+    const remainingCapacity = Math.max(0, availableSpaces - tickets.length);
+    ticketCount.textContent = String(tickets.length);
+    ticketCapacity.textContent = String(remainingCapacity);
+    amountInput.max = String(remainingCapacity);
+    amountInput.disabled = remainingCapacity === 0;
+    openButton.disabled = remainingCapacity === 0;
+    closeButton.hidden = tickets.length === 0;
+
+    const groups = new Map();
+    for (const ticket of tickets) {
+        groups.set(ticket.expiresAt, (groups.get(ticket.expiresAt) || 0) + 1);
+    }
+    const rows = [...groups.entries()].sort(([first], [second]) => first - second)
+        .map(([expiresAt, count]) => {
+            const row = document.createElement("li");
+            const update = () => {
+                row.textContent = `${count} ticket(s) expire in ${formatTicketCountdown(expiresAt)}.`;
+            };
+            update();
+            return { row, expiresAt, update };
+        });
+    expirations.replaceChildren(...rows.map(({ row }) => row));
+
+    if (rows.length) {
+        registrationTicketCountdown = setInterval(() => {
+            rows.forEach(({ update }) => update());
+            if (rows.some(({ expiresAt }) => expiresAt <= Date.now())) {
+                clearInterval(registrationTicketCountdown);
+                registrationTicketCountdown = null;
+                loadState().catch(error => showMessage(error.message));
+            }
+        }, 1000);
+    }
 }
 
 async function request(path, values, method = values ? "POST" : "GET") {
@@ -323,6 +384,8 @@ async function loadState() {
     document.querySelector("#registrationOnlyNote").hidden = state.status === "registration";
     document.querySelector("#startButton").hidden = state.status !== "registration";
     document.querySelector("#endButton").hidden = state.status !== "in-game";
+    document.querySelector("#testUsersPanel").hidden = state.status !== "registration";
+    renderRegistrationTickets(state.registrationTickets || [], state.availableSpaces || 0);
     playersPanel.replaceChildren(...state.players.map(player =>
         makePlayerCard(player, state.status, state.dim)));
     await loadChatConversations();
@@ -431,6 +494,24 @@ document.querySelector("#startButton").addEventListener("click", async () => {
 document.querySelector("#endButton").addEventListener("click", async () => {
     if (confirm("End the current game immediately? No winner will be declared.")) {
         await perform("end", {});
+    }
+});
+
+document.querySelector("#registrationTicketForm").addEventListener("submit", async event => {
+    event.preventDefault();
+    const count = document.querySelector("#registrationTicketAmount").value;
+    await perform("registration-tickets", { count });
+});
+
+document.querySelector("#closeRegistrationTicketsButton").addEventListener("click", async () => {
+    if (confirm("Close all unused registration tickets?")) {
+        await perform("registration-tickets/close", {});
+    }
+});
+
+document.querySelector("#populateTestUsersButton").addEventListener("click", async () => {
+    if (confirm("Add 20 test accounts? Their passwords will match their usernames.")) {
+        await perform("populate-test-users", {});
     }
 });
 

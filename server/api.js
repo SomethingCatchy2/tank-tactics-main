@@ -12,10 +12,12 @@ import {
     broadcastChatRefresh,
     broadcastProfileImageUpdate,
     broadcastChatUserAccess,
+    broadcastPlayerJoined,
     closeSessionSockets,
     renamePlayerSockets,
     resetGameSockets
 } from "./ws.js";
+import { broadcastPlayerListRefresh } from "./list_ws.js";
 import { Coord } from "../lib/coord.js";
 import Game from "./game.js";
 import { beginApGivingInterval, getNextApGrantSchedule, stopApGivingInterval } from "./main.js";
@@ -52,6 +54,13 @@ import {
 const COOKIE_EXPIRY = 2 * 24 * 60 * 60 * 1000;
 const ADMIN_SESSION_EXPIRY = 4 * 60 * 60 * 1000;
 const RESERVED_USERNAMES = new Set(["__proto__", "constructor", "prototype"]);
+const REGISTRATION_TICKET_DURATION = 48 * 60 * 60 * 1000;
+const reservedRegistrationTickets = new Set();
+const TEST_USER_NAMES = [
+    "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
+    "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen",
+    "Eighteen", "Nineteen", "Twenty"
+].map(number => `hahahaFish${number}`);
 const genUuid = () => crypto.randomUUID();
 const adminSessions = new Map();
 
@@ -74,6 +83,22 @@ function listUsers() {
         winner: db.status === "post-game" && Game.instance?.winner === name
     }));
     return { status: 200, data: JSON.stringify(list) };
+}
+
+function getRegistrationTickets() {
+    const tickets = db.registrationTickets ?? [];
+    if (!Array.isArray(tickets) || tickets.some(ticket =>
+        !ticket || typeof ticket.id !== "string" ||
+        !Number.isSafeInteger(ticket.expiresAt))) {
+        throw new Error("Database registration tickets are invalid.");
+    }
+    const now = Date.now();
+    const activeTickets = tickets.filter(ticket => ticket.expiresAt > now);
+    if (activeTickets.length !== tickets.length) {
+        db.registrationTickets = activeTickets;
+        saveDB();
+    }
+    return activeTickets;
 }
 
 function createSession(uname) {
@@ -141,9 +166,58 @@ async function register(form, cookies) {
         return { status: 400, data: "Password should be at least 12 characters long." };
     }
 
-    db.accounts[uname] = { uname, ...await createPasswordRecord(passwd) };
-    saveDB();
-    return createSession(uname);
+    let ticket = null;
+    if (db.status === "in-game") {
+        if (!Game.instance || Game.instance.gameOver) {
+            return { status: 409, data: "Registration is not open for this game." };
+        }
+        ticket = getRegistrationTickets().find(candidate =>
+            !reservedRegistrationTickets.has(candidate.id));
+        if (!ticket) {
+            return { status: 409, data: "There are no open registration tickets." };
+        }
+        if (Game.instance.getAvailableSpaceCount() === 0) {
+            return { status: 409, data: "There are no unoccupied spaces left on the board." };
+        }
+        reservedRegistrationTickets.add(ticket.id);
+    } else if (db.status !== "registration") {
+        return { status: 409, data: "Registration is currently closed." };
+    }
+
+    try {
+        const passwordRecord = await createPasswordRecord(passwd);
+        if (ticket) {
+            const stillOpen = db.status === "in-game" &&
+                Game.instance && !Game.instance.gameOver &&
+                getRegistrationTickets().some(candidate => candidate.id === ticket.id);
+            if (!stillOpen) {
+                return { status: 409, data: "That registration ticket is no longer available." };
+            }
+            if (Object.hasOwn(db.accounts, uname)) {
+                return { status: 400, data: "Username is taken." };
+            }
+            const player = Game.instance.addPlayer(uname);
+            if (!player) {
+                return { status: 409, data: "There are no unoccupied spaces left on the board." };
+            }
+            db.accounts[uname] = { uname, ...passwordRecord };
+            db.registrationTickets = getRegistrationTickets()
+                .filter(candidate => candidate.id !== ticket.id);
+            saveDB();
+            broadcastPlayerJoined(player);
+            broadcastChatRefresh(Object.keys(db.accounts));
+            broadcastPlayerListRefresh();
+        } else {
+            if (db.status !== "registration") {
+                return { status: 409, data: "Registration is currently closed." };
+            }
+            db.accounts[uname] = { uname, ...passwordRecord };
+            saveDB();
+        }
+        return createSession(uname);
+    } finally {
+        if (ticket) reservedRegistrationTickets.delete(ticket.id);
+    }
 }
 
 async function login(form, cookies) {
@@ -213,6 +287,7 @@ function startGame() {
 
     db.status = "in-game";
     Game.instance = new Game(Object.keys(db.accounts));
+    db.registrationTickets = [];
     db.firstGaveOutAP = null;
     db.lastGaveOutAP = null;
     saveDB();
@@ -271,6 +346,10 @@ function adminLogin(form) {
 }
 
 function adminState() {
+    const registrationTickets = db.status === "in-game" ? getRegistrationTickets() : [];
+    const availableSpaces = db.status === "in-game" && Game.instance
+        ? Game.instance.getAvailableSpaceCount()
+        : 0;
     const players = db.status === "registration"
         ? Object.keys(db.accounts).map(name => ({
             name,
@@ -289,7 +368,68 @@ function adminState() {
     return adminJson(200, "Current game state.", {
         status: db.status,
         dim: Game.instance?.dim ?? null,
-        players
+        players,
+        registrationTickets,
+        availableSpaces
+    });
+}
+
+function adminOpenRegistrationTickets(form) {
+    if (db.status !== "in-game" || !Game.instance || Game.instance.gameOver) {
+        return adminJson(400, "Registration tickets can only be opened during an active game.");
+    }
+    const count = Number(form?.count);
+    if (!Number.isSafeInteger(count) || count < 1) {
+        return adminJson(400, "Choose a positive whole number of registration tickets.");
+    }
+    const existingTickets = getRegistrationTickets();
+    const availableSpaces = Game.instance.getAvailableSpaceCount() - existingTickets.length;
+    if (count > availableSpaces) {
+        return adminJson(400, `Only ${Math.max(0, availableSpaces)} more registration ticket(s) fit on the current board.`);
+    }
+
+    const expiresAt = Date.now() + REGISTRATION_TICKET_DURATION;
+    const tickets = Array.from({ length: count }, () => ({
+        id: crypto.randomUUID(),
+        expiresAt
+    }));
+    db.registrationTickets = [...existingTickets, ...tickets];
+    saveDB();
+    return adminJson(201, `Opened ${count} registration ticket(s). They expire in 48 hours.`, {
+        registrationTickets: db.registrationTickets,
+        availableSpaces: Game.instance.getAvailableSpaceCount()
+    });
+}
+
+function adminCloseRegistrationTickets() {
+    if (db.status !== "in-game") {
+        return adminJson(400, "Registration tickets can only be closed during an active game.");
+    }
+    const tickets = getRegistrationTickets();
+    db.registrationTickets = [];
+    saveDB();
+    return adminJson(200, `Closed ${tickets.length} registration ticket(s).`);
+}
+
+async function adminPopulateTestUsers() {
+    if (db.status !== "registration") {
+        return adminJson(400, "Test accounts can only be added during registration.");
+    }
+    const existingUsers = TEST_USER_NAMES.filter(name => Object.hasOwn(db.accounts, name));
+    if (existingUsers.length) {
+        return adminJson(409, "Some test usernames already exist. No accounts were added.", {
+            users: existingUsers
+        });
+    }
+
+    const accounts = {};
+    for (const uname of TEST_USER_NAMES) {
+        accounts[uname] = { uname, ...await createPasswordRecord(uname) };
+    }
+    Object.assign(db.accounts, accounts);
+    saveDB();
+    return adminJson(201, "Added 20 test accounts. Each password matches its username.", {
+        users: TEST_USER_NAMES
     });
 }
 
@@ -345,6 +485,7 @@ function finishAdminChanges(changes) {
     const publicChanges = changes.filter(change => change.stat !== "vote");
     if (Game.instance.gameOver) {
         db.status = "post-game";
+        db.registrationTickets = [];
         stopApGivingInterval();
     }
     saveDB();
@@ -396,6 +537,7 @@ function adminEndGame() {
     Game.instance.gameOver = true;
     Game.instance.winner = null;
     db.status = "post-game";
+    db.registrationTickets = [];
     stopApGivingInterval();
     saveDB();
     broadcastGameEnded();
@@ -491,6 +633,7 @@ function adminReset(form) {
     stopApGivingInterval();
     resetGameSockets();
     db.status = "registration";
+    db.registrationTickets = [];
     db.accounts = {};
     db.sessions = {};
     db.gameState = null;
@@ -560,13 +703,25 @@ export default async function apiEndpoint(parsed, req, res) {
             };
         } else if (endpoint === "list_users" && req.method === "GET") {
             result = listUsers();
-        } else if (endpoint === "register" && req.method === "POST" && db.status === "registration") {
+        } else if (endpoint === "registration-tickets" && req.method === "GET") {
+            const available = db.status === "in-game" && Game.instance && !Game.instance.gameOver
+                ? getRegistrationTickets().filter(ticket => !reservedRegistrationTickets.has(ticket.id)).length
+                : 0;
+            result = {
+                status: 200,
+                data: JSON.stringify({ available }),
+                contentType: "application/json; charset=utf-8"
+            };
+        } else if (endpoint === "register" && req.method === "POST" &&
+            ["registration", "in-game"].includes(db.status)) {
             const form = parseFormBody(req);
             if (!applyRateLimit(req, "register")) {
                 result = { status: 429, data: "Allllllright, I am not letting anymore people register for a few minutes. Come back later." };
             } else {
                 result = await register(form, cookies);
             }
+        } else if (endpoint === "register" && req.method === "POST") {
+            result = { status: 409, data: "Registration is currently closed." };
         } else if (endpoint === "login" && req.method === "POST") {
             const form = parseFormBody(req);
             const uname = normalizeUsername(form?.uname);
@@ -797,6 +952,12 @@ export default async function apiEndpoint(parsed, req, res) {
             };
         } else if (endpoint === "admin/start" && req.method === "POST") {
             result = adminStart();
+        } else if (endpoint === "admin/registration-tickets" && req.method === "POST") {
+            result = adminOpenRegistrationTickets(parseFormBody(req));
+        } else if (endpoint === "admin/registration-tickets/close" && req.method === "POST") {
+            result = adminCloseRegistrationTickets();
+        } else if (endpoint === "admin/populate-test-users" && req.method === "POST") {
+            result = await adminPopulateTestUsers();
         } else if (endpoint === "admin/end" && req.method === "POST") {
             result = adminEndGame();
         } else if (endpoint === "admin/ap" && req.method === "POST") {

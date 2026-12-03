@@ -76,6 +76,19 @@ form label {
     margin: 0.5rem 0;
 }
 
+#testUsersPanel,
+#lateRegistrationPanel {
+    margin: 1rem 0;
+}
+
+#registrationTicketForm {
+    gap: 0.5rem;
+}
+
+#registrationTicketAmount {
+    width: 5rem;
+}
+
 #chatArchive {
     margin-top: 2rem;
 }

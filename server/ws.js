@@ -145,6 +145,19 @@ export function broadcastGameEnded() {
     broadcast({ type: "winner" });
 }
 
+export function broadcastPlayerJoined(player) {
+    broadcast({
+        type: "playerJoined",
+        player: {
+            name: player.name,
+            hp: player.hp,
+            range: player.range,
+            pos: player.pos,
+            vote: player.vote
+        }
+    });
+}
+
 export function resetGameSockets() {
     broadcast({ type: "reset" });
     for (const sock of socks.values()) {
@@ -277,6 +290,7 @@ export function ws_handler(sock, req) {
                 broadcastGameUpdates(attempt.result);
                 if (Game.instance.gameOver) {
                     db.status = "post-game";
+                    db.registrationTickets = [];
                     saveDB();
                     broadcast({ type: "winner" });
                 }

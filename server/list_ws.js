@@ -4,6 +4,18 @@ import { allowRateLimit } from "./rate_limit.js";
 
 const listSockets = new Set();
 
+export function broadcastPlayerListRefresh() {
+    const message = JSON.stringify({ type: "playersChanged" });
+    for (const socket of listSockets) {
+        const session = socket.sessionId ? getValidSession(socket.sessionId) : null;
+        if (socket.sessionId && !session) {
+            socket.close(4001, "Session expired");
+        } else if (socket.readyState === ws.WebSocket.OPEN) {
+            socket.send(message);
+        }
+    }
+}
+
 function sendError(socket, message) {
     if (socket.readyState === ws.WebSocket.OPEN) {
         socket.send(JSON.stringify({ type: "error", message }));

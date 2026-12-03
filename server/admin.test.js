@@ -229,6 +229,7 @@ test("admin control panel requires a session and safely manages game state", asy
 
         assert.equal((await adminRequest("state")).status, 401);
         assert.equal((await adminRequest("start", {})).status, 401);
+        assert.equal((await adminRequest("populate-test-users", {})).status, 401);
         assert.equal((await adminRequest("login", { password: adminPassword }, null, null)).status, 403);
 
         const rejectedLogin = await adminRequest("login", { password: "wrong password" });
@@ -383,6 +384,91 @@ test("admin control panel requires a session and safely manages game state", asy
         ({ body: state } = await readJson(await adminRequest("state", undefined, secondLoginCookie)));
         assert.equal(state.status, "post-game");
         assert.equal(state.players.every(player => player.hp > 0), true);
+    } finally {
+        if (child.exitCode === null) {
+            child.kill("SIGTERM");
+            await new Promise(resolve => {
+                const timeout = setTimeout(resolve, 3000);
+                child.once("exit", () => {
+                    clearTimeout(timeout);
+                    resolve();
+                });
+            });
+        }
+        fs.rmSync(dataDirectory, { recursive: true, force: true });
+    }
+});
+
+test("admin can populate registration with 20 test accounts", async () => {
+    const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "tank-tactics-admin-seed-"));
+    const port = await getFreePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const adminPassword = "P9$v2hQ7!xLm4rT8@cN6#bK3zW5&fJ1s";
+    const child = spawn(process.execPath, ["server/main.js"], {
+        cwd: process.cwd(),
+        env: {
+            ...process.env,
+            NODE_ENV: "test",
+            HOST: "127.0.0.1",
+            PORT: String(port),
+            DATA_DIR: dataDirectory,
+            PUBLIC_ORIGIN: origin,
+            COOKIE_SECURE: "true",
+            ADMIN_PASSWORD: adminPassword
+        },
+        stdio: ["ignore", "pipe", "pipe"]
+    });
+
+    try {
+        await waitForServer(child, `${origin}/api/getGameState`);
+        const adminRequest = (endpoint, values, cookie) => fetch(
+            `${origin}/api/admin/${endpoint}`,
+            {
+                method: values === undefined ? "GET" : "POST",
+                headers: {
+                    Origin: origin,
+                    ...(cookie ? { Cookie: cookie } : {}),
+                    ...(values === undefined ? {} : { "Content-Type": "application/x-www-form-urlencoded" })
+                },
+                ...(values === undefined ? {} : { body: new URLSearchParams(values) })
+            }
+        );
+        assert.equal((await adminRequest("populate-test-users", {})).status, 401);
+        const login = await adminRequest("login", { password: adminPassword });
+        const cookie = login.headers.get("set-cookie").split(";")[0];
+        const populated = await adminRequest("populate-test-users", {}, cookie);
+        assert.equal(populated.status, 201);
+        const populatedResult = await populated.json();
+        const testUserNames = [
+            "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten",
+            "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen",
+            "Eighteen", "Nineteen", "Twenty"
+        ].map(number => `hahahaFish${number}`);
+        assert.deepEqual(populatedResult.users, testUserNames);
+        const populatedDb = JSON.parse(fs.readFileSync(path.join(dataDirectory, "db.json"), "utf8"));
+        assert.deepEqual(Object.keys(populatedDb.accounts), testUserNames);
+        assert.equal(populatedDb.accounts[testUserNames[0]].passwordAlgorithm, "scrypt");
+
+        const loginTestUser = async uname => {
+            const response = await fetch(`${origin}/api/login`, {
+                method: "POST",
+                headers: {
+                    Origin: origin,
+                    "Content-Type": "application/x-www-form-urlencoded"
+                },
+                body: new URLSearchParams({ uname, passwd: uname })
+            });
+            assert.equal(response.status, 204);
+        };
+        await loginTestUser(testUserNames[0]);
+        await loginTestUser(testUserNames[19]);
+
+        const duplicatePopulation = await adminRequest("populate-test-users", {}, cookie);
+        assert.equal(duplicatePopulation.status, 409);
+        assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(dataDirectory, "db.json"), "utf8"))
+            .accounts).length, 20);
+        assert.equal((await adminRequest("start", {}, cookie)).status, 201);
+        assert.equal((await adminRequest("populate-test-users", {}, cookie)).status, 400);
     } finally {
         if (child.exitCode === null) {
             child.kill("SIGTERM");
