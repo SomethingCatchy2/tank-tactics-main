@@ -3,7 +3,7 @@ let confettiCanvas = null;
 let confettiContext = null;
 let confettiParticles = [];
 let confettiFrame = null;
-const MAX_CONFETTI_PARTICLES = 240;
+const MAX_CONFETTI_PARTICLES = 24000;
 const CONFETTI_PARTICLES_PER_BURST = 120;
 
 function randomDarkColor() {

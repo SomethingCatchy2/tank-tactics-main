@@ -60,5 +60,5 @@ export function list_ws_handler(socket, req) {
 }
 
 function allowConfettiForOthers(player) {
-    return allowRateLimit(`confetti:${player}`, 4, 10_000);
+    return allowRateLimit(`confetti:${player}`, 1, 1_000);
 }
