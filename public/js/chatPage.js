@@ -175,7 +175,7 @@ function makeMessageElement(message) {
     header.append(sender, time);
 
     const text = document.createElement("p");
-    text.textContent = message.text;
+    text.textContent = marked.parse(message.text);
     bubble.append(header, text);
     item.append(bubble);
     item.dataset.messageId = message.id;
